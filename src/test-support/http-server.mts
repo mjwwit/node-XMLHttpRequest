@@ -15,6 +15,11 @@ const handler = (req: IncomingMessage, res: ServerResponse): void => {
 	const url = new URL(req.url ?? '/', 'http://localhost')
 
 	switch (url.pathname) {
+		case '/early-response':
+			req.pause()
+			res.writeHead(413, { 'content-length': '0' })
+			res.end()
+			return
 		case '/upgrade':
 			res.writeHead(101, { connection: 'Upgrade', upgrade: 'websocket' })
 			res.flushHeaders()

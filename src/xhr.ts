@@ -559,6 +559,18 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 			result.bytes.byteLength,
 		)
 
+		if (this.#async && !this.#uploadComplete) {
+			this.#uploadComplete = true
+			this.upload.emit('error')
+			if (generation !== this.#generation || !this.#sending) {
+				return
+			}
+			this.upload.emit('loadend')
+			if (generation !== this.#generation || !this.#sending) {
+				return
+			}
+		}
+
 		const loaded = result.bytes.byteLength
 		const total = this.#total()
 		if (this.#async) {
