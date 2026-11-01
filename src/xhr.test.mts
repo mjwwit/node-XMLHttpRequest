@@ -471,6 +471,27 @@ it('preserves same-origin Basic auth through redirects', async () => {
 	)
 })
 
+it.each([false, true])(
+	'preserves Basic auth on absolute same-origin redirects; sync=%s',
+	async (sync) => {
+		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
+		xhr.open(
+			'GET',
+			url + '/redirect?to=' + encodeURIComponent(url + '/echo'),
+			!sync,
+			'user',
+			'password',
+		)
+		const done = sync ? undefined : completed(xhr)
+		xhr.send()
+		await done
+
+		expect(echo(xhr).headers['authorization']).toBe(
+			`Basic ${Buffer.from('user:password').toString('base64')}`,
+		)
+	},
+)
+
 it.each([false, true])('string/Document headers match UTF-8 encoding; sync=%s', async (sync) => {
 	const xhr = new XMLHttpRequest({
 		syncPolicy: 'enabled',
