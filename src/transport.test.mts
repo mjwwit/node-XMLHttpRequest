@@ -216,6 +216,20 @@ describe.each([false, true])('sync=%s', (sync) => {
 		expect(xhr.status).toBe(0)
 	})
 
+	it('does not expose a body for HEAD data URLs', async () => {
+		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
+		const progress: number[] = []
+		xhr.onprogress = (event) => progress.push(event.loaded)
+		xhr.open('HEAD', 'data:,hello', !sync)
+		const done = sync ? undefined : completed(xhr)
+		xhr.send()
+		await done
+
+		expect(xhr.status).toBe(200)
+		expect(xhr.responseText).toBe('')
+		expect(progress.every((loaded) => loaded === 0)).toBe(true)
+	})
+
 	it.each([
 		['percent escaping', 'data:,Hello%20World', 'Hello World'],
 		['literal spaces', 'data:, Hello World', ' Hello World'],

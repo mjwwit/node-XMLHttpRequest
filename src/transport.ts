@@ -293,7 +293,8 @@ const readResource = async (url: URL, data: EncodedRequest, context: Context): P
 		bytes = new Uint8Array(await readFile(fileURLToPath(url), { signal: context.signal }))
 	} else {
 		const response = await fetch(url, { signal: context.signal })
-		bytes = new Uint8Array(await response.arrayBuffer())
+		const body = await response.arrayBuffer()
+		bytes = data.method === 'HEAD' ? new Uint8Array() : new Uint8Array(body)
 		contentType = response.headers.get('content-type') ?? ''
 	}
 
