@@ -377,6 +377,21 @@ it('reports upload progress before upload load/loadend', async () => {
 	expect(progress).toMatchObject({ loaded: 7, total: 7, lengthComputable: true })
 })
 
+it('terminates an incomplete upload when the server responds early', async () => {
+	const xhr = new XMLHttpRequest()
+	const events: string[] = []
+	for (const type of ['loadstart', 'progress', 'load', 'error', 'loadend']) {
+		xhr.upload.addEventListener(type, () => events.push(type))
+	}
+	xhr.open('POST', url + '/early-response')
+	const done = completed(xhr)
+	xhr.send(Buffer.alloc(32 * 1024 * 1024))
+	await done
+
+	expect(xhr.status).toBe(413)
+	expect(events).toEqual(['loadstart', 'error', 'loadend'])
+})
+
 it('emits final async progress before DONE, then readystatechange/load/loadend', async () => {
 	const xhr = new XMLHttpRequest()
 	const events: string[] = []
