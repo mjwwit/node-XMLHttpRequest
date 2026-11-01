@@ -193,6 +193,11 @@ const followRedirect = (
 		return Promise.reject(new Error('Unsafe redirect'))
 	}
 
+	if (next.origin === url.origin && !next.username && !next.password) {
+		next.username = url.username
+		next.password = url.password
+	}
+
 	const headers = { ...data.headers }
 
 	if (next.origin !== url.origin) {
