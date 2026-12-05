@@ -1,8 +1,9 @@
+import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import { gzipSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -16,6 +17,7 @@ let methodURLs: { http: string; https: string }
 const directory = mkdtempSync(join(tmpdir(), 'xhr-resources-'))
 const textURL = pathToFileURL(join(directory, 'text with spaces.txt')).href
 const binaryURL = pathToFileURL(join(directory, 'binary')).href
+const fifoURL = pathToFileURL(join(directory, 'fifo')).href
 const binary = Buffer.from('0000803f0000a0400000c0400000e040', 'hex')
 
 beforeAll(async () => {
@@ -24,6 +26,9 @@ beforeAll(async () => {
 	;[methodURLs] = (await once(methodServer, 'message')) as [typeof methodURLs]
 	writeFileSync(new URL(textURL), 'Hello World')
 	writeFileSync(new URL(binaryURL), binary)
+	if (process.platform !== 'win32') {
+		execFileSync('mkfifo', [fileURLToPath(fifoURL)])
+	}
 })
 
 afterAll(async () => {
@@ -188,13 +193,13 @@ describe.each([false, true])('sync=%s', (sync) => {
 		expect(xhr.responseText).toBe('')
 	})
 
-	it('reads local text and exact binary file bytes', async () => {
-		const text = await request(textURL, sync)
+	it('reads local text and exact binary file bytes when allowed', async () => {
+		const text = await request(textURL, sync, undefined, { allowFileSystemResources: true })
 
 		expect(text.status).toBe(200)
 		expect(text.responseText).toBe('Hello World')
 
-		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
+		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled', allowFileSystemResources: true })
 		xhr.open('GET', binaryURL, !sync)
 		xhr.responseType = 'arraybuffer'
 		const done = sync ? undefined : completed(xhr)
@@ -207,9 +212,39 @@ describe.each([false, true])('sync=%s', (sync) => {
 		expect(Buffer.from(xhr.response as ArrayBuffer)).toEqual(binary)
 	})
 
-	it('rejects local files when filesystem resources are disabled', async () => {
-		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled', allowFileSystemResources: false })
+	it.each([
+		['by default', {}],
+		['when explicitly disabled', { allowFileSystemResources: false }],
+	])('rejects local files %s', async (_, options) => {
+		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled', ...options })
 		xhr.open('GET', textURL, !sync)
+
+		await failed(xhr, sync)
+
+		expect(xhr.status).toBe(0)
+	})
+
+	it.each([
+		['directories', pathToFileURL(directory).href],
+		['remote file hosts', 'file://example.com/share/file.txt'],
+		...(process.platform === 'win32'
+			? []
+			: [
+					['character devices', 'file:///dev/zero'],
+					['FIFOs', fifoURL],
+				]),
+	])('rejects %s even when local files are allowed', async (_, target) => {
+		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled', allowFileSystemResources: true })
+		xhr.open('GET', target, !sync)
+
+		await failed(xhr, sync)
+
+		expect(xhr.status).toBe(0)
+	})
+
+	it('rejects non-GET local file requests', async () => {
+		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled', allowFileSystemResources: true })
+		xhr.open('POST', textURL, !sync)
 
 		await failed(xhr, sync)
 

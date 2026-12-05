@@ -55,7 +55,7 @@ Pass options to the constructor. Options are also available as the ESM `Options`
 | `rejectUnauthorized`                                | `true`        | Verify TLS certificates                                         |
 | `agent`                                             | disabled      | Node HTTP/HTTPS Agent; asynchronous requests only               |
 | `autoUnref`                                         | `false`       | Unref request sockets and timeout timers                        |
-| `allowFileSystemResources`                          | `true`        | Allow `file:` reads; GET only                                   |
+| `allowFileSystemResources`                          | `false`       | Allow `file:` reads of regular local files; GET only            |
 | `maxRedirects`                                      | `20`          | Maximum followed redirects                                      |
 | `origin`                                            | unset         | Base URL for relative URLs                                      |
 | `syncPolicy`                                        | `"warn"`      | `"warn"`, `"enabled"` or `"disabled"`                           |

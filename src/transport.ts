@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { request as httpRequest, type IncomingMessage } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { pipeline, type Readable, type Transform } from 'node:stream'
@@ -283,14 +284,7 @@ const readResource = async (url: URL, data: EncodedRequest, context: Context): P
 	let contentType = ''
 
 	if (url.protocol === 'file:') {
-		if (data.options.allowFileSystemResources === false) {
-			throw new Error(`Not allowed to load local resource: ${url.href}`)
-		}
-
-		if (data.method !== 'GET') {
-			throw new Error('XMLHttpRequest: Only GET method is supported')
-		}
-		bytes = new Uint8Array(await readFile(fileURLToPath(url), { signal: context.signal }))
+		bytes = await readLocalFile(url, data, context.signal)
 	} else {
 		const response = await fetch(url, { signal: context.signal })
 		const body = await response.arrayBuffer()
@@ -314,6 +308,38 @@ const readResource = async (url: URL, data: EncodedRequest, context: Context): P
 
 	return { ...head, bytes }
 }
+
+const readLocalFile = async (
+	url: URL,
+	data: EncodedRequest,
+	signal: AbortSignal,
+): Promise<Uint8Array<ArrayBuffer>> => {
+	if (data.options.allowFileSystemResources !== true) {
+		throw new Error(`Not allowed to load local resource: ${url.href}`)
+	}
+
+	if (data.method !== 'GET') {
+		throw new Error('XMLHttpRequest: Only GET method is supported')
+	}
+
+	if (url.hostname) {
+		throw new Error(`Not allowed to load remote file resource: ${url.href}`)
+	}
+
+	const file = await open(fileURLToPath(url), constants.O_RDONLY | nonBlocking)
+	try {
+		if (!(await file.stat()).isFile()) {
+			throw new Error(`Not a regular file: ${url.href}`)
+		}
+
+		return new Uint8Array(await file.readFile({ signal }))
+	} finally {
+		await file.close()
+	}
+}
+
+// Opens FIFOs without waiting for a writer; Windows has no O_NONBLOCK.
+const nonBlocking: number = constants.O_NONBLOCK ?? 0
 
 const tlsOptions = (
 	options: Options,
