@@ -183,3 +183,18 @@ it.each([
 
 	expect(normalizeOptions(options as Options).maxResponseSize).toBe(expected)
 })
+
+it.each([
+	[undefined, 20],
+	[0, 0],
+	[5, 5],
+	[-1, 20],
+	[1.5, 20],
+	[Infinity, 20],
+	[Number.NaN, 20],
+	['5', 20],
+])('normalizes maxRedirects %s to %s', (maxRedirects, expected) => {
+	const options = maxRedirects === undefined ? {} : { maxRedirects }
+
+	expect(normalizeOptions(options as Options).maxRedirects).toBe(expected)
+})
