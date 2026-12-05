@@ -242,6 +242,38 @@ describe.each([false, true])('sync=%s', (sync) => {
 		expect(xhr.status).toBe(0)
 	})
 
+	it.each([
+		['HTTP', () => url + '/text', 12],
+		['data:', () => 'data:,Hello world!', 12],
+		['file:', () => textURL, 11],
+	])('accepts %s responses up to maxResponseSize', async (_, target, size) => {
+		const xhr = await request(target(), sync, undefined, {
+			allowFileSystemResources: true,
+			maxResponseSize: size,
+		})
+
+		expect(xhr.status).toBe(200)
+		expect(xhr.response).toHaveLength(size)
+	})
+
+	it.each([
+		['HTTP', () => url + '/text', 11],
+		['decompressed HTTP', () => url + '/gzip-bomb', 1_000_000],
+		['data:', () => 'data:,Hello world!', 11],
+		['file:', () => textURL, 10],
+	])('rejects %s responses over maxResponseSize', async (_, target, size) => {
+		const xhr = new XMLHttpRequest({
+			syncPolicy: 'enabled',
+			allowFileSystemResources: true,
+			maxResponseSize: size,
+		})
+		xhr.open('GET', target(), !sync)
+
+		await failed(xhr, sync)
+
+		expect(xhr.status).toBe(0)
+	})
+
 	it('rejects non-GET local file requests', async () => {
 		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled', allowFileSystemResources: true })
 		xhr.open('POST', textURL, !sync)

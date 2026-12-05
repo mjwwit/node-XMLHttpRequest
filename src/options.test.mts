@@ -169,3 +169,17 @@ it.each(['value', 'accessor', 'response accessor'])(
 		expect(text).toBe('Hello World')
 	},
 )
+
+it.each([
+	[undefined, Infinity],
+	[0, 0],
+	[1024, 1024],
+	[Infinity, Infinity],
+	[-1, Infinity],
+	[Number.NaN, Infinity],
+	['1024', Infinity],
+])('normalizes maxResponseSize %s to %s', (maxResponseSize, expected) => {
+	const options = maxResponseSize === undefined ? {} : { maxResponseSize }
+
+	expect(normalizeOptions(options as Options).maxResponseSize).toBe(expected)
+})

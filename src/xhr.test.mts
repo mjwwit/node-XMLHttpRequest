@@ -484,7 +484,18 @@ it('preserves same-origin Basic auth through redirects', async () => {
 	expect(echo(xhr).headers['authorization']).toBe(
 		`Basic ${Buffer.from('user:password').toString('base64')}`,
 	)
+	expect(xhr.responseURL).toBe(withCredentials(url + '/echo'))
 })
+
+it.each([false, true])(
+	'keeps URL credentials but not the fragment in responseURL; sync=%s',
+	async (sync) => {
+		const xhr = await request(withCredentials(url + '/text#fragment'), sync)
+
+		expect(xhr.status).toBe(200)
+		expect(xhr.responseURL).toBe(withCredentials(url + '/text'))
+	},
+)
 
 it.each([false, true])(
 	'preserves Basic auth on absolute same-origin redirects; sync=%s',
@@ -504,6 +515,7 @@ it.each([false, true])(
 		expect(echo(xhr).headers['authorization']).toBe(
 			`Basic ${Buffer.from('user:password').toString('base64')}`,
 		)
+		expect(xhr.responseURL).toBe(withCredentials(url + '/echo'))
 	},
 )
 
@@ -525,3 +537,11 @@ it.each([false, true])('string/Document headers match UTF-8 encoding; sync=%s', 
 		expect(echo(xhr).body).toContain('é')
 	}
 })
+
+const withCredentials = (href: string): string => {
+	const result = new URL(href)
+	result.username = 'user'
+	result.password = 'password'
+
+	return result.href
+}
