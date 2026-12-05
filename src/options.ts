@@ -13,7 +13,7 @@ export interface Options extends Pick<
 	/** Unrefs request sockets and timeout timers so they do not keep the process alive. Defaults to `false`. */
 	autoUnref?: boolean
 
-	/** Allows GET requests to read local `file:` URLs. Defaults to `true`. */
+	/** Allows GET requests to read regular files from local `file:` URLs. Defaults to `false`. */
 	allowFileSystemResources?: boolean
 
 	/** Maximum number of HTTP redirects to follow. Defaults to `20`. */
@@ -41,7 +41,7 @@ export interface Options extends Pick<
 export const normalizeOptions = (options: Options): Options => {
 	const result: Options = Object.assign(Object.create(null) as Options, {
 		rejectUnauthorized: true,
-		allowFileSystemResources: true,
+		allowFileSystemResources: false,
 		maxRedirects: 20,
 		syncPolicy: 'warn' as const,
 	})
