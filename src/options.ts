@@ -19,6 +19,9 @@ export interface Options extends Pick<
 	/** Maximum number of HTTP redirects to follow. Defaults to `20`. */
 	maxRedirects?: number
 
+	/** Maximum response body size in decoded bytes; larger responses fail with a network error. Defaults to `Infinity`. */
+	maxResponseSize?: number
+
 	/** Warns about, enables or disables synchronous requests. Defaults to `"warn"`. */
 	syncPolicy?: 'warn' | 'enabled' | 'disabled'
 
@@ -43,6 +46,7 @@ export const normalizeOptions = (options: Options): Options => {
 		rejectUnauthorized: true,
 		allowFileSystemResources: false,
 		maxRedirects: 20,
+		maxResponseSize: Infinity,
 		syncPolicy: 'warn' as const,
 	})
 	for (const key of optionKeys) {
@@ -65,6 +69,11 @@ export const normalizeOptions = (options: Options): Options => {
 	}
 
 	result.maxRedirects = Math.max(0, result.maxRedirects)
+
+	if (!isNonNegativeNumber(result.maxResponseSize)) {
+		result.maxResponseSize = Infinity
+	}
+
 	return result
 }
 
@@ -80,6 +89,7 @@ const optionKeys = [
 	'autoUnref',
 	'allowFileSystemResources',
 	'maxRedirects',
+	'maxResponseSize',
 	'syncPolicy',
 	'disableHeaderCheck',
 	'origin',
@@ -87,3 +97,7 @@ const optionKeys = [
 	'documentSerializer',
 	'textDecoder',
 ] as const satisfies readonly (keyof Options)[]
+
+const isNonNegativeNumber = (value: unknown): value is number => {
+	return typeof value === 'number' && value >= 0
+}

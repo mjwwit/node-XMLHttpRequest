@@ -63,6 +63,10 @@ const handler = (req: IncomingMessage, res: ServerResponse): void => {
 			res.writeHead(200, { 'content-encoding': 'gzip', 'content-type': 'text/plain' })
 			res.end(gzipSync('compressed ✓'))
 			return
+		case '/gzip-bomb':
+			res.writeHead(200, { 'content-encoding': 'gzip', 'content-type': 'text/plain' })
+			res.end(gzipSync(Buffer.alloc(10_000_000)))
+			return
 		case '/encoded':
 			encodedResponse(res, url)
 			return

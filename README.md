@@ -57,6 +57,7 @@ Pass options to the constructor. Options are also available as the ESM `Options`
 | `autoUnref`                                         | `false`       | Unref request sockets and timeout timers                        |
 | `allowFileSystemResources`                          | `false`       | Allow `file:` reads of regular local files; GET only            |
 | `maxRedirects`                                      | `20`          | Maximum followed redirects                                      |
+| `maxResponseSize`                                   | `Infinity`    | Maximum decoded response bytes; larger responses fail           |
 | `origin`                                            | unset         | Base URL for relative URLs                                      |
 | `syncPolicy`                                        | `"warn"`      | `"warn"`, `"enabled"` or `"disabled"`                           |
 | `disableHeaderCheck`                                | `false`       | Allow otherwise forbidden request headers                       |

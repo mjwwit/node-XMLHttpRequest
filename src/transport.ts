@@ -155,7 +155,7 @@ const handleResponse = (
 			.map(([key, value]) => [key, Array.isArray(value) ? value.join(', ') : value]),
 	)
 	const head: ResponseHead = {
-		url: url.href.replace(/#.*$/, ''),
+		url: responseURL(url),
 		status,
 		statusText: res.statusMessage ?? '',
 		headers,
@@ -164,8 +164,9 @@ const handleResponse = (
 	context.observer.headers?.(head)
 
 	const stream = decodedStream(res, data.method)
+	const limit = data.options.maxResponseSize ?? Infinity
 
-	return readResponse(stream, res, context.observer).then((bytes) => ({ ...head, bytes }))
+	return readResponse(stream, res, limit, context.observer).then((bytes) => ({ ...head, bytes }))
 }
 
 const followRedirect = (
@@ -237,13 +238,23 @@ const followRedirect = (
 const readResponse = (
 	stream: Readable,
 	response: IncomingMessage,
+	limit: number,
 	observer: Observer,
 ): Promise<Buffer<ArrayBuffer>> => {
 	return new Promise((resolve, reject) => {
 		const chunks: Buffer[] = []
+		let size = 0
 		response.on('error', reject)
 		stream.on('error', reject)
 		stream.on('data', (chunk: Buffer) => {
+			size += chunk.byteLength
+			if (size > limit) {
+				stream.destroy()
+				response.destroy()
+				reject(new Error('Response exceeds maxResponseSize'))
+				return
+			}
+
 			chunks.push(chunk)
 			observer.chunk?.(chunk)
 		})
@@ -294,8 +305,12 @@ const readResource = async (url: URL, data: EncodedRequest, context: Context): P
 
 	context.signal.throwIfAborted()
 
+	if (bytes.byteLength > (data.options.maxResponseSize ?? Infinity)) {
+		throw new Error('Response exceeds maxResponseSize')
+	}
+
 	const head: ResponseHead = {
-		url: url.href.replace(/#.*$/, ''),
+		url: responseURL(url),
 		status: 200,
 		statusText: 'OK',
 		headers: contentType ? { 'content-type': contentType } : {},
@@ -328,8 +343,13 @@ const readLocalFile = async (
 
 	const file = await open(fileURLToPath(url), constants.O_RDONLY | nonBlocking)
 	try {
-		if (!(await file.stat()).isFile()) {
+		const stats = await file.stat()
+		if (!stats.isFile()) {
 			throw new Error(`Not a regular file: ${url.href}`)
+		}
+
+		if (stats.size > (data.options.maxResponseSize ?? Infinity)) {
+			throw new Error('Response exceeds maxResponseSize')
 		}
 
 		return new Uint8Array(await file.readFile({ signal }))
@@ -340,6 +360,13 @@ const readLocalFile = async (
 
 // Opens FIFOs without waiting for a writer; Windows has no O_NONBLOCK.
 const nonBlocking: number = constants.O_NONBLOCK ?? 0
+
+const responseURL = (url: URL): string => {
+	const result = new URL(url)
+	result.hash = ''
+
+	return result.href
+}
 
 const tlsOptions = (
 	options: Options,
