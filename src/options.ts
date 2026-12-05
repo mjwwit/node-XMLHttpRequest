@@ -64,11 +64,9 @@ export const normalizeOptions = (options: Options): Options => {
 		result.syncPolicy = 'warn'
 	}
 
-	if (typeof result.maxRedirects !== 'number' || Number.isNaN(result.maxRedirects)) {
+	if (!isNonNegativeSafeInteger(result.maxRedirects)) {
 		result.maxRedirects = 20
 	}
-
-	result.maxRedirects = Math.max(0, result.maxRedirects)
 
 	if (!isNonNegativeNumber(result.maxResponseSize)) {
 		result.maxResponseSize = Infinity
@@ -97,6 +95,10 @@ const optionKeys = [
 	'documentSerializer',
 	'textDecoder',
 ] as const satisfies readonly (keyof Options)[]
+
+const isNonNegativeSafeInteger = (value: unknown): value is number => {
+	return isNonNegativeNumber(value) && Number.isSafeInteger(value)
+}
 
 const isNonNegativeNumber = (value: unknown): value is number => {
 	return typeof value === 'number' && value >= 0
