@@ -25,7 +25,7 @@ Default and named ESM exports and both CommonJS forms use the same constructor. 
 
 The public API has the DOM XMLHttpRequest shape: ready-state constants, `open`, `send`, `abort`, header accessors, `overrideMimeType`, `timeout`, `withCredentials`, `upload`, event listeners and event handler properties. Response types are `""`, `text`, `json`, `arraybuffer`, `blob` and `document`. Events are real `Event`/progress-event objects with `target`, `loaded`, `total` and `lengthComputable` where applicable.
 
-Request bodies include strings, `URLSearchParams`, `ArrayBuffer`, array-buffer views (including Buffer), Blob, FormData and caller-serialized Document objects. GET and HEAD ignore bodies. Redirects follow HTTP method/body rules and remove sensitive headers when crossing origins. Response cookie headers are hidden.
+Request bodies include strings, `URLSearchParams`, `ArrayBuffer`, array-buffer views (including Buffer), Blob, FormData and caller-serialized Document objects. GET and HEAD ignore bodies. Redirects follow HTTP method/body rules and remove sensitive headers and client certificates when crossing origins. Response cookie headers are hidden.
 
 This is a server-side API: CORS is not enforced, there is no automatic cookie jar, and `withCredentials` validates and stores its value without adding browser credential storage. `origin` is a URL base, not a browser security boundary. HTML/XML DOM parsing and Document serialization require caller-supplied hooks.
 
@@ -56,6 +56,7 @@ Pass options to the constructor. Options are also available as the ESM `Options`
 | `agent`                                             | global agent  | Node HTTP/HTTPS Agent; custom instances async only              |
 | `autoUnref`                                         | `false`       | Unref request sockets and timeout timers                        |
 | `allowFileSystemResources`                          | `false`       | Allow `file:` reads of regular local files; GET only            |
+| `followRedirects`                                   | `"all"`       | `"all"`, `"no-downgrade"` (refuse HTTPS to HTTP) or `"none"`    |
 | `maxRedirects`                                      | `20`          | Maximum followed redirects                                      |
 | `maxResponseSize`                                   | `Infinity`    | Maximum decoded response bytes; larger responses fail           |
 | `origin`                                            | unset         | Base URL for relative URLs                                      |

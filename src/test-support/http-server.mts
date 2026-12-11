@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { createServer as createSecureServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { Readable } from 'node:stream'
+import { TLSSocket } from 'node:tls'
 import { parentPort } from 'node:worker_threads'
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib'
 
@@ -158,9 +159,14 @@ const storeOrEcho = (req: IncomingMessage, res: ServerResponse, url: URL): void 
 				headers: req.headers,
 				body: Buffer.concat(chunks).toString('utf8'),
 				socket: sockets.get(req.socket),
+				clientCertificate: hasClientCertificate(req),
 			}),
 		)
 	})
+}
+
+const hasClientCertificate = (req: IncomingMessage): boolean => {
+	return req.socket instanceof TLSSocket && Object.keys(req.socket.getPeerCertificate()).length > 0
 }
 
 const redirect = (res: ServerResponse, status: number, location: string): void => {
@@ -212,6 +218,8 @@ const secure = createSecureServer(
 	{
 		key: readFileSync(new URL('./tls/key.pem', import.meta.url)),
 		cert: readFileSync(new URL('./tls/cert.pem', import.meta.url)),
+		requestCert: true,
+		rejectUnauthorized: false,
 	},
 	handler,
 )

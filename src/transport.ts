@@ -144,7 +144,11 @@ const handleResponse = (
 		return Promise.reject(new Error('Protocol upgrades are not supported'))
 	}
 
-	if ([301, 302, 303, 307, 308].includes(status) && res.headers.location !== undefined) {
+	if (
+		[301, 302, 303, 307, 308].includes(status) &&
+		res.headers.location !== undefined &&
+		data.options.followRedirects !== 'none'
+	) {
 		res.resume()
 		return followRedirect(res.headers.location, status, url, data, context)
 	}
@@ -195,17 +199,27 @@ const followRedirect = (
 		return Promise.reject(new Error('Unsafe redirect'))
 	}
 
+	if (
+		data.options.followRedirects === 'no-downgrade' &&
+		url.protocol === 'https:' &&
+		next.protocol === 'http:'
+	) {
+		return Promise.reject(new Error('Insecure redirect'))
+	}
+
 	if (next.origin === url.origin && !next.username && !next.password) {
 		next.username = url.username
 		next.password = url.password
 	}
 
 	const headers = { ...data.headers }
+	let options = data.options
 
 	if (next.origin !== url.origin) {
 		for (const name of ['authorization', 'proxy-authorization', 'cookie', 'host']) {
 			delete headers[name]
 		}
+		options = withoutClientCertificate(options)
 	}
 
 	const toGet =
@@ -228,12 +242,21 @@ const followRedirect = (
 			...data,
 			url: next.href,
 			headers,
+			options,
 			method: toGet ? 'GET' : data.method,
 			body: toGet ? null : data.body,
 		},
 		{ ...context, redirects: context.redirects + 1 },
 	)
 }
+
+const withoutClientCertificate = ({
+	pfx: _pfx,
+	key: _key,
+	passphrase: _passphrase,
+	cert: _cert,
+	...options
+}: Options): Options => Object.assign(Object.create(null) as Options, options)
 
 const readResponse = (
 	stream: Readable,

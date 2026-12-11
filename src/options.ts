@@ -16,6 +16,12 @@ export interface Options extends Pick<
 	/** Allows GET requests to read regular files from local `file:` URLs. Defaults to `false`. */
 	allowFileSystemResources?: boolean
 
+	/**
+	 * Follows all redirects, all except HTTPS to HTTP downgrades, or none.
+	 * Unfollowed redirects are returned as responses; refused downgrades fail with a network error. Defaults to `"all"`.
+	 */
+	followRedirects?: 'all' | 'no-downgrade' | 'none'
+
 	/** Maximum number of HTTP redirects to follow. Defaults to `20`. */
 	maxRedirects?: number
 
@@ -45,6 +51,7 @@ export const normalizeOptions = (options: Options): Options => {
 	const result: Options = Object.assign(Object.create(null) as Options, {
 		rejectUnauthorized: true,
 		allowFileSystemResources: false,
+		followRedirects: 'all' as const,
 		maxRedirects: 20,
 		maxResponseSize: Infinity,
 		syncPolicy: 'warn' as const,
@@ -62,6 +69,10 @@ export const normalizeOptions = (options: Options): Options => {
 
 	if (!['warn', 'enabled', 'disabled'].includes(result.syncPolicy ?? '')) {
 		result.syncPolicy = 'warn'
+	}
+
+	if (!['all', 'no-downgrade', 'none'].includes(result.followRedirects ?? '')) {
+		result.followRedirects = 'all'
 	}
 
 	if (!isNonNegativeSafeInteger(result.maxRedirects)) {
@@ -86,6 +97,7 @@ const optionKeys = [
 	'rejectUnauthorized',
 	'autoUnref',
 	'allowFileSystemResources',
+	'followRedirects',
 	'maxRedirects',
 	'maxResponseSize',
 	'syncPolicy',
