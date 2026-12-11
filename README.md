@@ -53,7 +53,7 @@ Pass options to the constructor. Options are also available as the ESM `Options`
 | --------------------------------------------------- | ------------- | --------------------------------------------------------------- |
 | `pfx`, `key`, `passphrase`, `cert`, `ca`, `ciphers` | unset         | Node HTTPS/TLS request options                                  |
 | `rejectUnauthorized`                                | `true`        | Verify TLS certificates                                         |
-| `agent`                                             | disabled      | Node HTTP/HTTPS Agent; asynchronous requests only               |
+| `agent`                                             | global agent  | Node HTTP/HTTPS Agent; custom instances async only              |
 | `autoUnref`                                         | `false`       | Unref request sockets and timeout timers                        |
 | `allowFileSystemResources`                          | `false`       | Allow `file:` reads of regular local files; GET only            |
 | `maxRedirects`                                      | `20`          | Maximum followed redirects                                      |

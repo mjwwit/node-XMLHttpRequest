@@ -1,9 +1,12 @@
+import { execFileSync } from 'node:child_process'
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
 import type { performSync as PerformSync } from './sync.js'
+import { startServer } from './test-support/xhr.mjs'
 
 const isolatedTransport = (): { directory: string; run: typeof PerformSync } => {
 	const directory = mkdtempSync(join(tmpdir(), 'xhr-worker-test-'))
@@ -46,3 +49,23 @@ it('detects worker exit even with unlimited request timeout', () => {
 		rmSync(directory, { recursive: true, force: true })
 	}
 }, 40000)
+
+it('honors --use-env-proxy for async requests and in the sync transport worker', async () => {
+	const { server, url } = await startServer()
+	const script = fileURLToPath(new URL('./test-support/proxied-requests.mts', import.meta.url))
+
+	try {
+		const output = execFileSync(
+			process.execPath,
+			['--use-env-proxy', script, 'http://proxied.invalid/text'],
+			{
+				encoding: 'utf8',
+				env: { ...process.env, HTTP_PROXY: url, http_proxy: url, NO_PROXY: '', no_proxy: '' },
+			},
+		)
+
+		expect(JSON.parse(output)).toEqual(['Hello world!', 'Hello world!'])
+	} finally {
+		await server.terminate()
+	}
+})

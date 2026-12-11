@@ -20,7 +20,6 @@ export const performSync = (data: RequestData, timeout: number): Result => {
 	const worker = new Worker(join(__dirname, 'sync-worker.js'), {
 		workerData: { data: { ...data, options }, timeout, control, port: channel.port2 },
 		transferList: [channel.port2],
-		execArgv: [],
 	})
 	worker.on('error', () => {})
 
