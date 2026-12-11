@@ -198,3 +198,16 @@ it.each([
 
 	expect(normalizeOptions(options as Options).maxRedirects).toBe(expected)
 })
+
+it.each([
+	[undefined, 'all'],
+	['all', 'all'],
+	['no-downgrade', 'no-downgrade'],
+	['none', 'none'],
+	['unknown', 'all'],
+	[false, 'all'],
+])('normalizes followRedirects %s to %s', (followRedirects, expected) => {
+	const options = followRedirects === undefined ? {} : { followRedirects }
+
+	expect(normalizeOptions(options as Options).followRedirects).toBe(expected)
+})

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -13,6 +13,7 @@ import { completed, request, startServer } from './test-support/xhr.mjs'
 let server: Worker
 let methodServer: Worker
 let url: string
+let tlsURL: string
 let methodURLs: { http: string; https: string }
 const directory = mkdtempSync(join(tmpdir(), 'xhr-resources-'))
 const textURL = pathToFileURL(join(directory, 'text with spaces.txt')).href
@@ -21,7 +22,7 @@ const fifoURL = pathToFileURL(join(directory, 'fifo')).href
 const binary = Buffer.from('0000803f0000a0400000c0400000e040', 'hex')
 
 beforeAll(async () => {
-	;({ server, url } = await startServer())
+	;({ server, url, tlsURL } = await startServer())
 	methodServer = new Worker(new URL('./test-support/method-server.mts', import.meta.url))
 	;[methodURLs] = (await once(methodServer, 'message')) as [typeof methodURLs]
 	writeFileSync(new URL(textURL), 'Hello World')
@@ -348,6 +349,65 @@ describe.each([false, true])('sync=%s', (sync) => {
 		},
 	)
 
+	it('returns redirect responses unfollowed when followRedirects is none', async () => {
+		const xhr = await request(url + '/redirect', sync, undefined, { followRedirects: 'none' })
+
+		expect(xhr.status).toBe(302)
+		expect(xhr.getResponseHeader('location')).toBe('/echo')
+		expect(xhr.responseURL).toBe(url + '/redirect')
+	})
+
+	it.each([
+		['follows', 'all', 200],
+		['follows', 'no-downgrade', 200],
+		['returns', 'none', 302],
+	] as const)(
+		'%s HTTPS redirects when followRedirects is %s',
+		async (_, followRedirects, status) => {
+			const xhr = await request(tlsURL + '/redirect', sync, undefined, {
+				followRedirects,
+				rejectUnauthorized: false,
+			})
+
+			expect(xhr.status).toBe(status)
+		},
+	)
+
+	it('follows HTTPS to HTTP redirects by default', async () => {
+		const xhr = await request(tlsURL + downgradePath(), sync, undefined, {
+			rejectUnauthorized: false,
+		})
+
+		expect(xhr.status).toBe(200)
+		expect(xhr.responseURL).toBe(url + '/echo')
+	})
+
+	it('rejects HTTPS to HTTP redirects when followRedirects is no-downgrade', async () => {
+		const xhr = new XMLHttpRequest({
+			syncPolicy: 'enabled',
+			followRedirects: 'no-downgrade',
+			rejectUnauthorized: false,
+		})
+		xhr.open('GET', tlsURL + downgradePath(), !sync)
+
+		await failed(xhr, sync)
+
+		expect(xhr.status).toBe(0)
+	})
+
+	it.each([
+		['keeps', 'the same origin', () => tlsURL + '/redirect', true],
+		['drops', 'another origin', () => tlsURL + crossOriginTLSPath(), false],
+	])('%s the client certificate on redirects to %s', async (_, __, target, clientCertificate) => {
+		const xhr = await request(target(), sync, undefined, {
+			...clientCertificateOptions(),
+			rejectUnauthorized: false,
+		})
+
+		expect(xhr.status).toBe(200)
+		expect(JSON.parse(xhr.responseText)).toMatchObject({ clientCertificate })
+	})
+
 	it.each(['/chain?remaining=20', '/unsafe'])('rejects redirects: %s', async (path) => {
 		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled', maxRedirects: 10 })
 		xhr.open('GET', url + path, !sync)
@@ -356,6 +416,20 @@ describe.each([false, true])('sync=%s', (sync) => {
 
 		expect(xhr.status).toBe(0)
 	})
+})
+
+const downgradePath = (): string => '/redirect?to=' + encodeURIComponent(url + '/echo')
+
+const crossOriginTLSPath = (): string => {
+	const target = new URL(tlsURL + '/echo')
+	target.hostname = 'localhost'
+
+	return '/redirect?to=' + encodeURIComponent(target.href)
+}
+
+const clientCertificateOptions = (): { key: Buffer; cert: Buffer } => ({
+	key: readFileSync(new URL('./test-support/tls/key.pem', import.meta.url)),
+	cert: readFileSync(new URL('./test-support/tls/cert.pem', import.meta.url)),
 })
 
 const failed = async (xhr: XMLHttpRequest, sync: boolean): Promise<void> => {
