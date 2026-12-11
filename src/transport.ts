@@ -96,7 +96,7 @@ const requestHTTP = (url: URL, data: EncodedRequest, context: Context): Promise<
 		const request = url.protocol === 'https:' ? httpsRequest : httpRequest
 		const req = request(
 			url,
-			{ ...tlsOptions(options), method, agent: options.agent ?? false, signal },
+			{ ...tlsOptions(options), method, agent: options.agent, signal },
 			(res) => {
 				res.on('error', reject)
 				resolve(handleResponse(res, url, data, context))
