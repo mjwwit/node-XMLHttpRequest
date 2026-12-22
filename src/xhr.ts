@@ -205,14 +205,15 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 	}
 
 	set responseType(type: XMLHttpRequestResponseType) {
+		const value = `${type}`
+		if (!isResponseType(value)) {
+			return
+		}
 		if (this.#state === 3 || this.#state === 4) {
 			throw invalidState()
 		}
-		if (!['', 'text', 'json', 'arraybuffer', 'blob', 'document'].includes(type)) {
-			throw new TypeError('Invalid XMLHttpRequest responseType')
-		}
 
-		this.#response.type = type
+		this.#response.type = value
 	}
 
 	/**
@@ -645,6 +646,19 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 			this.#timer.unref()
 		}
 	}
+}
+
+const responseTypes: readonly string[] = [
+	'',
+	'arraybuffer',
+	'blob',
+	'document',
+	'json',
+	'text',
+] satisfies XMLHttpRequestResponseType[]
+
+const isResponseType = (value: string): value is XMLHttpRequestResponseType => {
+	return responseTypes.includes(value)
 }
 
 const transmitsBody = (url: string): boolean => {
