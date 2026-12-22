@@ -15,26 +15,29 @@ afterAll(async () => {
 })
 
 it.each([
-	'accept-charset',
-	'accept-encoding',
-	'access-control-request-headers',
-	'access-control-request-method',
-	'connection',
-	'content-length',
-	'content-transfer-encoding',
-	'cookie',
-	'cookie2',
-	'date',
-	'expect',
-	'host',
-	'keep-alive',
-	'origin',
-	'referer',
-	'te',
-	'trailer',
-	'transfer-encoding',
-	'upgrade',
-	'via',
+	'Accept-Charset',
+	'Accept-Encoding',
+	'Access-Control-Request-Headers',
+	'Access-Control-Request-Method',
+	'Connection',
+	'Content-Length',
+	'Cookie',
+	'Cookie2',
+	'Date',
+	'DNT',
+	'Expect',
+	'Host',
+	'Keep-Alive',
+	'Origin',
+	'Referer',
+	'Set-Cookie',
+	'TE',
+	'Trailer',
+	'Transfer-Encoding',
+	'Upgrade',
+	'Via',
+	'Proxy-Authorization',
+	'Sec-Fetch-Mode',
 ])('ignores forbidden request header %s', (name) => {
 	const xhr = new XMLHttpRequest()
 	xhr.open('GET', url)
@@ -42,6 +45,18 @@ it.each([
 	expect(xhr.setRequestHeader(name, 'Test')).toBeUndefined()
 	expect(xhr.getRequestHeader(name)).toBeNull()
 })
+
+it.each(['Content-Transfer-Encoding', 'Permissions-Policy'])(
+	'allows request header %s, which Fetch does not forbid',
+	(name) => {
+		const xhr = new XMLHttpRequest()
+		xhr.open('GET', url)
+
+		xhr.setRequestHeader(name, 'Test')
+
+		expect(xhr.getRequestHeader(name)).toBe('Test')
+	},
+)
 
 describe.each([false, true])('sync=%s', (sync) => {
 	it('sends allowed headers and suppresses Referer unless explicitly enabled', async () => {
