@@ -1,6 +1,6 @@
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
-import { request as httpRequest, type IncomingMessage } from 'node:http'
+import { request as httpRequest, type ClientRequest, type IncomingMessage } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { pipeline, type Readable, type Transform } from 'node:stream'
 import { fileURLToPath } from 'node:url'
@@ -12,15 +12,19 @@ import {
 } from 'node:zlib'
 import { noBody, type ExtractedBody } from './body.js'
 import { utf8ContentType } from './mime.js'
-import type { Options } from './options.js'
+import { nullPrototypeObject } from './null-prototype.js'
+import { tlsOptionKeys, type NormalizedOptions, type TLSOptionKey } from './options.js'
 
 export interface RequestData {
 	url: string
 	method: string
 	headers: Record<string, string>
 	body: ExtractedBody
-	options: Options
+	options: TransportOptions
 }
+
+/** The options the transport reads; synchronous requests pass only these to the worker. */
+export type TransportOptions = Pick<NormalizedOptions, TransportOptionKey>
 
 export interface ResponseHead {
 	url: string
@@ -35,7 +39,7 @@ export interface Result extends ResponseHead {
 	bytes: Uint8Array<ArrayBuffer>
 }
 
-export interface Observer {
+interface Observer {
 	headers?: (head: ResponseHead) => void
 	chunk?: (bytes: Buffer<ArrayBuffer>) => void
 	upload?: (loaded: number, total: number) => void
@@ -54,11 +58,7 @@ export const performRequest = async (
 ): Promise<Result> => {
 	const { body } = data
 
-	const headers = Object.assign(
-		Object.create(null) as Record<string, string>,
-		{ accept: '*/*', 'user-agent': 'node-XMLHttpRequest' },
-		data.headers,
-	)
+	const headers = nullPrototypeObject<Record<string, string>>(defaultHeaders, data.headers)
 	if (body.contentType && !headers['content-type']) {
 		headers['content-type'] = body.contentType
 	}
@@ -76,10 +76,15 @@ export const performRequest = async (
 	return requestURL({ ...data, headers }, { signal, observer, redirects: 0 })
 }
 
-/** Selects the options the transport reads, so callers can pass them to a worker. */
-export const transportOptions = (options: Options): Options => {
+export const transportOptions = (options: TransportOptions): TransportOptions => {
 	return pickOptions(options, transportOptionKeys)
 }
+
+export const isHttpURL = (url: URL): boolean => {
+	return url.protocol === 'http:' || url.protocol === 'https:'
+}
+
+const defaultHeaders = { accept: '*/*', 'user-agent': 'node-XMLHttpRequest' }
 
 const requestURL = (data: RequestData, context: Context): Promise<Result> => {
 	const url = new URL(data.url)
@@ -88,7 +93,7 @@ const requestURL = (data: RequestData, context: Context): Promise<Result> => {
 		return readResource(url, data, context)
 	}
 
-	if (!['http:', 'https:'].includes(url.protocol)) {
+	if (!isHttpURL(url)) {
 		return Promise.reject(new Error('Protocol not supported.'))
 	}
 
@@ -110,7 +115,7 @@ const requestHTTP = (url: URL, data: RequestData, context: Context): Promise<Res
 			},
 		)
 
-		req.method = method
+		preserveMethodCase(req, method)
 		for (const [name, value] of Object.entries(headers)) {
 			req.setHeader(name, value)
 		}
@@ -143,6 +148,11 @@ const requestHTTP = (url: URL, data: RequestData, context: Context): Promise<Res
 	})
 }
 
+/** Node upper-cases the request option's method; XHR sends custom methods as given. */
+const preserveMethodCase = (req: ClientRequest, method: string): void => {
+	req.method = method
+}
+
 const acceptedEncodings = (url: URL, headers: Record<string, string>): string => {
 	if (headers['range'] !== undefined) {
 		return 'identity'
@@ -166,7 +176,7 @@ const handleResponse = (
 
 	const locations = res.headersDistinct['location'] ?? []
 	if (
-		[301, 302, 303, 307, 308].includes(status) &&
+		redirectStatuses.includes(status) &&
 		locations.length > 0 &&
 		data.options.followRedirects !== 'none'
 	) {
@@ -179,11 +189,7 @@ const handleResponse = (
 		return followRedirect(location, status, url, data, context)
 	}
 
-	const headers = Object.fromEntries(
-		Object.entries(res.headersDistinct)
-			.filter((entry): entry is [string, string[]] => entry[1] !== undefined)
-			.map(([name, values]) => [name, values.join(', ')]),
-	)
+	const headers = joinHeaderValues(res.headersDistinct)
 	const stream = decodedStream(res, data.method)
 	const head: ResponseHead = {
 		url: responseURL(url),
@@ -195,86 +201,101 @@ const handleResponse = (
 
 	context.observer.headers?.(head)
 
-	const limit = data.options.maxResponseSize ?? Infinity
-
-	return readResponse(stream, res, limit, context.observer).then((bytes) => ({ ...head, bytes }))
+	return readResponse(stream, res, data.options.maxResponseSize, context.observer).then(
+		(bytes) => ({ ...head, bytes }),
+	)
 }
 
-const followRedirect = (
+const redirectStatuses = [301, 302, 303, 307, 308]
+
+const joinHeaderValues = (headers: IncomingMessage['headersDistinct']): Record<string, string> => {
+	return Object.fromEntries(
+		Object.entries(headers)
+			.filter((entry): entry is [string, string[]] => entry[1] !== undefined)
+			.map(([name, values]) => [name, values.join(', ')]),
+	)
+}
+
+const followRedirect = async (
 	location: string,
 	status: number,
 	url: URL,
 	data: RequestData,
 	context: Context,
 ): Promise<Result> => {
-	if (context.redirects >= (data.options.maxRedirects ?? 20)) {
-		return Promise.reject(new Error('Too many redirects'))
+	if (context.redirects >= data.options.maxRedirects) {
+		throw new Error('Too many redirects')
 	}
 
-	let next: URL
-
-	try {
-		next = new URL(location, url)
-	} catch {
-		return Promise.reject(new Error('Unsafe redirect'))
-	}
-
-	if (
-		!['https:', 'http:'].includes(next.protocol) ||
-		((next.username || next.password) && next.origin !== url.origin)
-	) {
-		return Promise.reject(new Error('Unsafe redirect'))
-	}
-
-	if (
-		data.options.followRedirects === 'no-downgrade' &&
-		url.protocol === 'https:' &&
-		next.protocol === 'http:'
-	) {
-		return Promise.reject(new Error('Insecure redirect'))
-	}
-
-	if (next.origin === url.origin && !next.username && !next.password) {
-		next.username = url.username
-		next.password = url.password
-	}
-
-	const headers = { ...data.headers }
-	let options = data.options
-
-	if (next.origin !== url.origin) {
-		for (const name of ['authorization', 'proxy-authorization', 'cookie', 'host']) {
-			delete headers[name]
-		}
-		options = withoutClientCertificate(options)
-	}
-
-	const toGet =
-		((status === 301 || status === 302) && data.method === 'POST') ||
-		(status === 303 && data.method !== 'GET' && data.method !== 'HEAD')
-	if (toGet) {
-		for (const name of [
-			'content-length',
-			'content-type',
-			'content-encoding',
-			'content-language',
-			'content-location',
-		]) {
-			delete headers[name]
-		}
-	}
+	const next = redirectTarget(location, url, data.options.followRedirects)
+	const crossOrigin = next.origin !== url.origin
+	const toGet = rewritesToGet(status, data.method)
 
 	return requestURL(
 		{
 			...data,
 			url: next.href,
-			headers,
-			options,
 			method: toGet ? 'GET' : data.method,
+			headers: withoutHeaders(data.headers, [
+				...(crossOrigin ? crossOriginStrippedHeaders : []),
+				...(toGet ? requestBodyHeaders : []),
+			]),
 			body: toGet ? noBody : data.body,
+			options: crossOrigin ? withoutClientCertificate(data.options) : data.options,
 		},
 		{ ...context, redirects: context.redirects + 1 },
 	)
+}
+
+/** Resolves `location`, refusing non-HTTP(S) targets, credentials for another origin and (if configured) downgrades. Same-origin targets inherit the URL's credentials. */
+const redirectTarget = (
+	location: string,
+	url: URL,
+	policy: NormalizedOptions['followRedirects'],
+): URL => {
+	const next = URL.parse(location, url)
+	if (next === null || !isHttpURL(next) || (hasCredentials(next) && next.origin !== url.origin)) {
+		throw new Error('Unsafe redirect')
+	}
+
+	if (policy === 'no-downgrade' && url.protocol === 'https:' && next.protocol === 'http:') {
+		throw new Error('Insecure redirect')
+	}
+
+	if (next.origin === url.origin && !hasCredentials(next)) {
+		next.username = url.username
+		next.password = url.password
+	}
+
+	return next
+}
+
+const hasCredentials = (url: URL): boolean => url.username !== '' || url.password !== ''
+
+/** Fetch's redirect method rewrite: 303 makes everything but GET and HEAD a GET; 301 and 302 do so for POST only. */
+const rewritesToGet = (status: number, method: string): boolean => {
+	if (status === 303) {
+		return method !== 'GET' && method !== 'HEAD'
+	}
+
+	return (status === 301 || status === 302) && method === 'POST'
+}
+
+const crossOriginStrippedHeaders = ['authorization', 'proxy-authorization', 'cookie', 'host']
+
+const requestBodyHeaders = [
+	'content-length',
+	'content-type',
+	'content-encoding',
+	'content-language',
+	'content-location',
+]
+
+const withoutHeaders = (
+	headers: Record<string, string>,
+	names: readonly string[],
+): Record<string, string> => {
+	return Object.fromEntries(Object.entries(headers).filter(([name]) => !names.includes(name)))
 }
 
 const withoutClientCertificate = ({
@@ -283,7 +304,7 @@ const withoutClientCertificate = ({
 	passphrase: _passphrase,
 	cert: _cert,
 	...options
-}: Options): Options => Object.assign(Object.create(null) as Options, options)
+}: TransportOptions): TransportOptions => nullPrototypeObject<TransportOptions>(options)
 
 const readResponse = (
 	stream: Readable,
@@ -294,7 +315,6 @@ const readResponse = (
 	return new Promise((resolve, reject) => {
 		const chunks: Buffer<ArrayBuffer>[] = []
 		let size = 0
-		response.on('error', reject)
 		stream.on('error', reject)
 		stream.on('data', (chunk: Buffer<ArrayBuffer>) => {
 			size += chunk.byteLength
@@ -339,10 +359,13 @@ const decodedStream = (response: IncomingMessage, method: string): Readable => {
 	}
 
 	const streams = factories.reverse().map((create) => create())
-	pipeline([response, ...streams], () => {})
+	pipeline([response, ...streams], reportedByLastStream)
 
 	return streams.at(-1) ?? response
 }
+
+/** `pipeline` forwards a failure to the last stream, whose `error` event `readResponse` handles. */
+const reportedByLastStream = (): void => {}
 
 const contentDecoders = new Map<string, () => Transform>([
 	['gzip', createGunzip],
@@ -367,7 +390,7 @@ const readResource = async (url: URL, data: RequestData, context: Context): Prom
 
 	context.signal.throwIfAborted()
 
-	if (bytes.byteLength > (data.options.maxResponseSize ?? Infinity)) {
+	if (bytes.byteLength > data.options.maxResponseSize) {
 		throw new Error('Response exceeds maxResponseSize')
 	}
 
@@ -392,7 +415,7 @@ const readLocalFile = async (
 	data: RequestData,
 	signal: AbortSignal,
 ): Promise<Uint8Array<ArrayBuffer>> => {
-	if (data.options.allowFileSystemResources !== true) {
+	if (!data.options.allowFileSystemResources) {
 		throw new Error(`Not allowed to load local resource: ${url.href}`)
 	}
 
@@ -411,7 +434,7 @@ const readLocalFile = async (
 			throw new Error(`Not a regular file: ${url.href}`)
 		}
 
-		if (stats.size > (data.options.maxResponseSize ?? Infinity)) {
+		if (stats.size > data.options.maxResponseSize) {
 			throw new Error('Response exceeds maxResponseSize')
 		}
 
@@ -431,16 +454,6 @@ const responseURL = (url: URL): string => {
 	return result.href
 }
 
-const tlsOptionKeys = [
-	'pfx',
-	'key',
-	'passphrase',
-	'cert',
-	'ca',
-	'ciphers',
-	'rejectUnauthorized',
-] as const satisfies readonly (keyof Options)[]
-
 const transportOptionKeys = [
 	...tlsOptionKeys,
 	'agent',
@@ -449,17 +462,19 @@ const transportOptionKeys = [
 	'followRedirects',
 	'maxRedirects',
 	'maxResponseSize',
-] as const satisfies readonly (keyof Options)[]
+] as const satisfies readonly (keyof NormalizedOptions)[]
 
-const tlsOptions = (options: Options): Pick<Options, (typeof tlsOptionKeys)[number]> => {
+type TransportOptionKey = (typeof transportOptionKeys)[number]
+
+const tlsOptions = (options: TransportOptions): Pick<TransportOptions, TLSOptionKey> => {
 	return pickOptions(options, tlsOptionKeys)
 }
 
-const pickOptions = <Key extends keyof Options>(
-	options: Options,
+const pickOptions = <Source extends object, Key extends keyof Source>(
+	options: Source,
 	keys: readonly Key[],
-): Pick<Options, Key> => {
+): Pick<Source, Key> => {
 	return Object.fromEntries(
 		keys.filter((key) => Object.hasOwn(options, key)).map((key) => [key, options[key]]),
-	) as Pick<Options, Key>
+	) as Pick<Source, Key>
 }

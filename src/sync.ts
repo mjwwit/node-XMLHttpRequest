@@ -1,9 +1,8 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { MessageChannel, receiveMessageOnPort, Worker, type MessagePort } from 'node:worker_threads'
+import { ControlSlot, createControl, type SyncReply, type WorkerInput } from './sync-protocol.js'
 import { transportOptions, type RequestData, type Result } from './transport.js'
-
-export type SyncReply = { ok: true; result: Result } | { ok: false; name: string; message: string }
 
 export interface WorkerLimits {
 	/** Milliseconds the worker may take to send its first heartbeat. */
@@ -17,7 +16,7 @@ export const performSync = (
 	timeout: number,
 	limits: WorkerLimits = defaultWorkerLimits,
 ): Result => {
-	const control = new Int32Array(new SharedArrayBuffer(8))
+	const control = createControl()
 	const channel = new MessageChannel()
 	let worker: Worker | undefined
 
@@ -54,11 +53,9 @@ const startWorker = (
 	}
 
 	try {
-		const worker = new Worker(workerScript, {
-			workerData: { data, timeout, control, port },
-			transferList: [port],
-		})
-		worker.on('error', () => {})
+		const workerData: WorkerInput = { data, timeout, control, port }
+		const worker = new Worker(workerScript, { workerData, transferList: [port] })
+		worker.on('error', ignoreWorkerError)
 
 		return worker
 	} catch (error) {
@@ -81,13 +78,18 @@ const awaitReply = (
 	let heartbeat = 0
 	let aliveAt = startedAt
 
-	while (Atomics.load(control, 0) === 0) {
+	while (Atomics.load(control, ControlSlot.DONE) === 0) {
 		if (performance.now() >= deadline) {
 			throw new DOMException('Request timed out', 'TimeoutError')
 		}
 
-		Atomics.wait(control, 0, 0, Math.min(poll, Math.max(0, deadline - performance.now())))
-		const current = Atomics.load(control, 1)
+		Atomics.wait(
+			control,
+			ControlSlot.DONE,
+			0,
+			Math.min(poll, Math.max(0, deadline - performance.now())),
+		)
+		const current = Atomics.load(control, ControlSlot.HEARTBEAT)
 
 		if (current !== heartbeat) {
 			heartbeat = current
@@ -103,7 +105,7 @@ const awaitReply = (
 		}
 	}
 
-	const packet = receiveMessageOnPort(port) as { message: SyncReply } | undefined
+	const packet: { message: SyncReply } | undefined = receiveMessageOnPort(port)
 
 	if (!packet) {
 		throw new DOMException('Synchronous transport worker returned no result', 'NetworkError')
@@ -115,3 +117,6 @@ const awaitReply = (
 
 	return packet.message.result
 }
+
+/** Worker failures surface as a missing heartbeat or reply, which `awaitReply` reports. */
+const ignoreWorkerError = (): void => {}

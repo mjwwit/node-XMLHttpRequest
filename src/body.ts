@@ -57,98 +57,11 @@ export const extractBody = (
 		return utf8Text(options.documentSerializer(body), contentType, true)
 	}
 
-	return utf8Text(String(body as unknown), 'text/plain;charset=UTF-8', true)
+	return utf8Text(coerceToString(body), 'text/plain;charset=UTF-8', true)
 }
 
-export const decodeText = (
-	bytes: Buffer,
-	encoding: string,
-	options: Options,
-	final = true,
-): string => {
-	if (typeof options.textDecoder === 'function') {
-		return options.textDecoder(bytes, encoding)
-	}
-
-	return textDecoderFor(bytes, encoding, final)?.decode(bytes, { stream: !final }) ?? ''
-}
-
-export type StreamDecoder = Pick<TextDecoder, 'decode'>
-
-/** Picks a decoder from a byte order mark or the charset; `null` while a partial mark is still undecided. */
-export const textDecoderFor = (
-	leadingBytes: Buffer,
-	encoding: string,
-	final: boolean,
-): StreamDecoder | null => {
-	const detectedEncoding = sniffTextEncoding(leadingBytes, encoding, final)
-	if (detectedEncoding === null) {
-		return null
-	}
-
-	if (isReplacementLabel(detectedEncoding)) {
-		return new ReplacementDecoder()
-	}
-
-	try {
-		return new TextDecoder(detectedEncoding)
-	} catch {
-		return new TextDecoder()
-	}
-}
-
-const replacementLabels = new Set([
-	'csiso2022kr',
-	'hz-gb-2312',
-	'iso-2022-cn',
-	'iso-2022-cn-ext',
-	'iso-2022-kr',
-	'replacement',
-])
-
-const isReplacementLabel = (label: string): boolean =>
-	replacementLabels.has(label.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '').toLowerCase())
-
-/** The Encoding spec's replacement decoder: any input becomes a single U+FFFD. */
-class ReplacementDecoder implements StreamDecoder {
-	#emitted = false
-
-	decode(input?: AllowSharedBufferSource): string {
-		if (this.#emitted || input === undefined || input.byteLength === 0) {
-			return ''
-		}
-
-		this.#emitted = true
-		return '\uFFFD'
-	}
-}
-
-const sniffTextEncoding = (bytes: Buffer, fallback: string, final: boolean): string | null => {
-	const first = bytes[0]
-	const second = bytes[1]
-
-	if (first === 0xef && second === 0xbb && bytes[2] === 0xbf) {
-		return 'utf-8'
-	}
-
-	if (first === 0xff && second === 0xfe) {
-		return 'utf-16le'
-	}
-
-	if (first === 0xfe && second === 0xff) {
-		return 'utf-16be'
-	}
-
-	if (
-		!final &&
-		((bytes.length === 1 && (first === 0xef || first === 0xff || first === 0xfe)) ||
-			(bytes.length === 2 && first === 0xef && second === 0xbb))
-	) {
-		return null
-	}
-
-	return fallback
-}
+/** Other values become strings, as WebIDL converts arguments that match no other body type. */
+const coerceToString = (value: unknown): string => String(value)
 
 /** Encodes like `new Response(form)`, but keeps file entries as lazy Blob parts instead of reading them into memory. */
 const multipartBody = (form: FormData): Blob => {

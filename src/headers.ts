@@ -1,4 +1,5 @@
 import { validateHeaderName, validateHeaderValue } from 'node:http'
+import { nullPrototypeObject } from './null-prototype.js'
 
 export const toByteString = (value: string): string => {
 	const string = `${value}`
@@ -52,13 +53,16 @@ export const forbiddenHeader = (name: string, value: string): boolean => {
 		name.startsWith('sec-') ||
 		name.startsWith('proxy-') ||
 		(['x-http-method', 'x-http-method-override', 'x-method-override'].includes(name) &&
-			value.split(',').some((method) => /^(CONNECT|TRACE|TRACK)$/i.test(method.trim())))
+			value.split(',').some((method) => isForbiddenMethod(method.trim())))
 	)
 }
 
+export const isForbiddenMethod = (method: string): boolean => {
+	return /^(CONNECT|TRACE|TRACK)$/i.test(method)
+}
+
 export const responseHeaders = (headers: Record<string, string>): Record<string, string> => {
-	return Object.assign(
-		Object.create(null) as Record<string, string>,
+	return nullPrototypeObject<Record<string, string>>(
 		Object.fromEntries(
 			Object.entries(headers).filter(([name]) => !['set-cookie', 'set-cookie2'].includes(name)),
 		),

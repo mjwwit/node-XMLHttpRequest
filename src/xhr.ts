@@ -6,13 +6,28 @@
  */
 import { getEventListeners } from 'node:events'
 import { extractBody } from './body.js'
-import { fireProgressEvent, RequestEventTarget } from './events.js'
-import { forbiddenHeader, normalizeHeaderValue, toByteString, validateHeader } from './headers.js'
+import { type EventHandler, fireProgressEvent, RequestEventTarget } from './events.js'
+import {
+	forbiddenHeader,
+	isForbiddenMethod,
+	normalizeHeaderValue,
+	toByteString,
+	validateHeader,
+} from './headers.js'
 import { parseMime } from './mime.js'
-import { normalizeOptions, type Options } from './options.js'
+import { nullPrototypeObject } from './null-prototype.js'
+import { type NormalizedOptions, normalizeOptions, type Options } from './options.js'
+import { invalidState, ReadyState } from './ready-state.js'
 import { ResponseData } from './response.js'
 import { performSync } from './sync.js'
-import { performRequest, type RequestData, type Result } from './transport.js'
+import { maxTimerDelay } from './timers.js'
+import {
+	isHttpURL,
+	performRequest,
+	type RequestData,
+	type ResponseHead,
+	type Result,
+} from './transport.js'
 
 /**
  * **`XMLHttpRequest`** (XHR) objects are used to interact with servers and retrieve data from a URL.
@@ -21,48 +36,51 @@ import { performRequest, type RequestData, type Result } from './transport.js'
  *
  * [MDN Reference](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest)
  */
-export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
+export class XMLHttpRequest extends RequestEventTarget<
+	XMLHttpRequestEventMap,
+	globalThis.XMLHttpRequest
+> {
 	/** The client has been created, but `open()` has not been called. */
-	static readonly UNSENT = 0
+	static readonly UNSENT = ReadyState.UNSENT
 
 	/** `open()` has been called; request headers can be set before `send()`. */
-	static readonly OPENED = 1
+	static readonly OPENED = ReadyState.OPENED
 
 	/** Response status and headers are available. */
-	static readonly HEADERS_RECEIVED = 2
+	static readonly HEADERS_RECEIVED = ReadyState.HEADERS_RECEIVED
 
 	/** The response body is being received. */
-	static readonly LOADING = 3
+	static readonly LOADING = ReadyState.LOADING
 
 	/** The request has completed, successfully or unsuccessfully. */
-	static readonly DONE = 4
+	static readonly DONE = ReadyState.DONE
 
 	/** Alias for the constructor, preserving the named CommonJS export. */
 	static readonly XMLHttpRequest = XMLHttpRequest
 
 	/** The client has been created, but `open()` has not been called. */
 	get UNSENT(): 0 {
-		return 0
+		return ReadyState.UNSENT
 	}
 
 	/** `open()` has been called; request headers can be set before `send()`. */
 	get OPENED(): 1 {
-		return 1
+		return ReadyState.OPENED
 	}
 
 	/** Response status and headers are available. */
 	get HEADERS_RECEIVED(): 2 {
-		return 2
+		return ReadyState.HEADERS_RECEIVED
 	}
 
 	/** The response body is being received. */
 	get LOADING(): 3 {
-		return 3
+		return ReadyState.LOADING
 	}
 
 	/** The request has completed, successfully or unsuccessfully. */
 	get DONE(): 4 {
-		return 4
+		return ReadyState.DONE
 	}
 
 	/**
@@ -70,19 +88,18 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 	 *
 	 * [MDN Reference](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/readystatechange_event)
 	 */
-	get onreadystatechange(): ((this: globalThis.XMLHttpRequest, event: Event) => unknown) | null {
-		return this.getHandler('readystatechange') as
-			| ((this: globalThis.XMLHttpRequest, event: Event) => unknown)
-			| null
+	get onreadystatechange(): EventHandler<Event> {
+		return this.getHandler('readystatechange')
 	}
 
-	set onreadystatechange(
-		handler: ((this: globalThis.XMLHttpRequest, event: Event) => unknown) | null,
-	) {
+	set onreadystatechange(handler: EventHandler<Event>) {
 		this.setHandler('readystatechange', handler)
 	}
 
-	readonly #upload = new RequestEventTarget()
+	readonly #upload = new RequestEventTarget<
+		XMLHttpRequestEventTargetEventMap,
+		globalThis.XMLHttpRequestUpload
+	>()
 
 	/**
 	 * The XMLHttpRequest **`upload`** property returns an event target that can be observed to monitor an upload's progress.
@@ -91,18 +108,21 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 	 *
 	 * [MDN Reference](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/upload)
 	 */
-	get upload(): RequestEventTarget {
+	get upload(): RequestEventTarget<
+		XMLHttpRequestEventTargetEventMap,
+		globalThis.XMLHttpRequestUpload
+	> {
 		return this.#upload
 	}
 
-	readonly #options: Options
+	readonly #options: NormalizedOptions
 	readonly #response: ResponseData
-	#state = 0
+	#state: ReadyState = ReadyState.UNSENT
 	#async = true
 	#sending = false
 	#method = 'GET'
 	#url = ''
-	#headers: Record<string, string> = Object.create(null) as Record<string, string>
+	#headers: Record<string, string> = nullPrototypeObject()
 	#controller: AbortController | undefined
 	#timer: ReturnType<typeof setTimeout> | undefined
 	#timeout = 0
@@ -211,7 +231,7 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 		if (!isResponseType(value)) {
 			return
 		}
-		if (this.#state === 3 || this.#state === 4) {
+		if (this.#state === ReadyState.LOADING || this.#state === ReadyState.DONE) {
 			throw invalidState()
 		}
 
@@ -246,7 +266,7 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 	}
 
 	set withCredentials(value: boolean) {
-		if (this.#state > 1 || this.#sending) {
+		if (this.#state > ReadyState.OPENED || this.#sending) {
 			throw invalidState()
 		}
 
@@ -287,45 +307,23 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 			throw new TypeError('open requires method and URL')
 		}
 
-		method = String(method)
-		if (!/^[!#$%&'*+.^_`|~\w-]+$/.test(method)) {
-			throw new DOMException('Invalid HTTP method', 'SyntaxError')
-		}
-		if (/^(CONNECT|TRACE|TRACK)$/i.test(method)) {
-			throw new DOMException('Forbidden HTTP method', 'SecurityError')
-		}
-		if (/^(DELETE|GET|HEAD|OPTIONS|POST|PUT)$/i.test(method)) {
-			method = method.toUpperCase()
-		}
-
-		let parsed: URL
-		try {
-			parsed = new URL(String(url), this.#options.origin)
-		} catch {
-			throw new DOMException('Invalid URL', 'SyntaxError')
-		}
-		if (username != null) {
-			parsed.username = username
-		}
-		if (password != null) {
-			parsed.password = password
-		}
+		const normalizedMethod = normalizeMethod(String(method))
+		const parsedURL = parseRequestURL(String(url), this.#options.origin, username, password)
 
 		this.#cancel()
 		this.#generation++
-		this.#method = method
-		this.#url = parsed.href
+		this.#method = normalizedMethod
+		this.#url = parsedURL.href
 		this.#async = arguments.length < 3 ? true : Boolean(async)
-		this.#headers = Object.create(null) as Record<string, string>
+		this.#headers = nullPrototypeObject()
 		this.#response.reset()
 		this.#sending = false
 
 		if (!this.#async && this.#options.syncPolicy === 'warn') {
 			warnSyncDeprecatedOnce()
 		}
-		if (this.#state !== 1) {
-			this.#state = 1
-			this.dispatchEvent(new Event('readystatechange'))
+		if (this.#state !== ReadyState.OPENED) {
+			this.#changeState(ReadyState.OPENED)
 		}
 	}
 
@@ -342,7 +340,7 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 		}
 		name = toByteString(name)
 		value = toByteString(value)
-		if (this.#state !== 1 || this.#sending) {
+		if (this.#state !== ReadyState.OPENED || this.#sending) {
 			throw invalidState()
 		}
 
@@ -377,7 +375,9 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 			throw new TypeError('getResponseHeader requires a name')
 		}
 
-		return this.#state < 2 ? null : (this.#response.headers[String(name).toLowerCase()] ?? null)
+		return this.#state < ReadyState.HEADERS_RECEIVED
+			? null
+			: (this.#response.headers[String(name).toLowerCase()] ?? null)
 	}
 
 	/**
@@ -388,14 +388,12 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 	 * [MDN Reference](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/getAllResponseHeaders)
 	 */
 	getAllResponseHeaders(): string {
-		if (this.#state < 2) {
+		if (this.#state < ReadyState.HEADERS_RECEIVED) {
 			return ''
 		}
 
 		return Object.entries(this.#response.headers)
-			.sort(([a], [b]) =>
-				a.toUpperCase() < b.toUpperCase() ? -1 : a.toUpperCase() > b.toUpperCase() ? 1 : 0,
-			)
+			.sort(compareHeaderNames)
 			.map(([name, value]) => `${name}: ${value}\r\n`)
 			.join('')
 	}
@@ -411,7 +409,7 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 		if (arguments.length === 0) {
 			throw new TypeError('overrideMimeType requires a MIME type')
 		}
-		if (this.#state >= 3) {
+		if (this.#state >= ReadyState.LOADING) {
 			throw invalidState()
 		}
 
@@ -426,113 +424,15 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 	 * [MDN Reference](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/send)
 	 */
 	send(body?: Document | XMLHttpRequestBodyInit | null): void {
-		if (this.#state !== 1 || this.#sending) {
-			throw invalidState()
-		}
-		if (!this.#async && this.#options.syncPolicy === 'disabled') {
-			throw new DOMException('Synchronous requests are disabled by syncPolicy', 'NetworkError')
-		}
-		if (!this.#async && this.#options.agent && typeof this.#options.agent === 'object') {
-			throw new TypeError('Custom agents are not supported for synchronous requests')
-		}
-
-		const extracted = extractBody(
-			['GET', 'HEAD'].includes(this.#method) ? null : body,
-			this.#options,
-		)
-		const data: RequestData = {
-			url: this.#url,
-			method: this.#method,
-			headers: { ...this.#headers },
-			body: extracted,
-			options: this.#options,
-		}
+		this.#assertSendable()
+		const data = this.#requestData(body)
 		this.#sending = true
 
-		if (!this.#async) {
-			try {
-				this.#complete(performSync(data, this.#timeout))
-			} catch (error) {
-				this.#response.reset()
-				this.#state = 4
-				this.#sending = false
-				throw error
-			}
-			return
+		if (this.#async) {
+			this.#sendAsync(data)
+		} else {
+			this.#sendSync(data)
 		}
-
-		const generation = this.#generation
-		const active = () => generation === this.#generation && this.#sending
-		const controller = new AbortController()
-
-		this.#controller = controller
-		this.#startedAt = performance.now()
-		this.#uploadComplete = extracted.content === null || !transmitsBody(this.#url)
-		this.#uploadListeners = hasProgressListeners(this.upload)
-		fireProgressEvent(this, 'loadstart')
-
-		if (!active()) {
-			return
-		}
-		if (!this.#uploadComplete) {
-			this.#fireUpload('loadstart', 0, extracted.length)
-		}
-		if (!active()) {
-			return
-		}
-
-		this.#scheduleTimeout()
-
-		void performRequest(data, controller.signal, {
-			headers: (head) => {
-				if (!active()) {
-					return
-				}
-
-				this.#response.head = head
-				this.#state = 2
-				this.dispatchEvent(new Event('readystatechange'))
-			},
-			chunk: (bytes) => {
-				if (!active()) {
-					return
-				}
-
-				this.#response.append(bytes)
-				this.#state = 3
-				this.dispatchEvent(new Event('readystatechange'))
-				if (active()) {
-					fireProgressEvent(this, 'progress', this.#response.size, this.#total())
-				}
-			},
-			upload: (loaded, total) => {
-				if (!active() || this.#uploadComplete) {
-					return
-				}
-
-				this.#fireUpload('progress', loaded, total)
-				if (!active()) {
-					return
-				}
-
-				this.#uploadComplete = true
-				this.#fireUpload('load', loaded, total)
-				if (active()) {
-					this.#fireUpload('loadend', loaded, total)
-				}
-			},
-		}).then(
-			(result) => {
-				if (active()) {
-					this.#complete(result)
-				}
-			},
-			() => {
-				if (active()) {
-					this.#fail('error')
-				}
-			},
-		)
 	}
 
 	/**
@@ -549,9 +449,120 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 		if (inflight) {
 			this.#fail('abort')
 		}
-		if (this.#state === 4) {
-			this.#state = 0
+		if (this.#state === ReadyState.DONE) {
+			this.#state = ReadyState.UNSENT
 			this.#response.reset()
+		}
+	}
+
+	#assertSendable(): void {
+		if (this.#state !== ReadyState.OPENED || this.#sending) {
+			throw invalidState()
+		}
+		if (!this.#async && this.#options.syncPolicy === 'disabled') {
+			throw new DOMException('Synchronous requests are disabled by syncPolicy', 'NetworkError')
+		}
+		if (!this.#async && this.#options.agent && typeof this.#options.agent === 'object') {
+			throw new TypeError('Custom agents are not supported for synchronous requests')
+		}
+	}
+
+	#requestData(body: Document | XMLHttpRequestBodyInit | null | undefined): RequestData {
+		return {
+			url: this.#url,
+			method: this.#method,
+			headers: { ...this.#headers },
+			body: extractBody(['GET', 'HEAD'].includes(this.#method) ? null : body, this.#options),
+			options: this.#options,
+		}
+	}
+
+	#sendSync(data: RequestData): void {
+		try {
+			this.#complete(performSync(data, this.#timeout))
+		} catch (error) {
+			this.#response.reset()
+			this.#state = ReadyState.DONE
+			this.#sending = false
+			throw error
+		}
+	}
+
+	#sendAsync(data: RequestData): void {
+		const generation = this.#generation
+		const controller = new AbortController()
+
+		this.#controller = controller
+		this.#startedAt = performance.now()
+		this.#uploadComplete = data.body.content === null || !isHttpURL(new URL(data.url))
+		this.#uploadListeners = hasProgressListeners(this.upload)
+		fireProgressEvent(this, 'loadstart')
+
+		if (!this.#isCurrent(generation)) {
+			return
+		}
+		if (!this.#uploadComplete) {
+			this.#fireUpload('loadstart', 0, data.body.length)
+		}
+		if (!this.#isCurrent(generation)) {
+			return
+		}
+
+		this.#scheduleTimeout()
+
+		void performRequest(data, controller.signal, {
+			headers: (head) => this.#onHeaders(generation, head),
+			chunk: (bytes) => this.#onChunk(generation, bytes),
+			upload: (loaded, total) => this.#onUploadDone(generation, loaded, total),
+		}).then(
+			(result) => {
+				if (this.#isCurrent(generation)) {
+					this.#complete(result)
+				}
+			},
+			() => {
+				if (this.#isCurrent(generation)) {
+					this.#fail('error')
+				}
+			},
+		)
+	}
+
+	#onHeaders(generation: number, head: ResponseHead): void {
+		if (!this.#isCurrent(generation)) {
+			return
+		}
+
+		this.#response.head = head
+		this.#changeState(ReadyState.HEADERS_RECEIVED)
+	}
+
+	#onChunk(generation: number, bytes: Buffer<ArrayBuffer>): void {
+		if (!this.#isCurrent(generation)) {
+			return
+		}
+
+		this.#response.append(bytes)
+		this.#changeState(ReadyState.LOADING)
+		if (this.#isCurrent(generation)) {
+			fireProgressEvent(this, 'progress', this.#response.size, this.#total())
+		}
+	}
+
+	#onUploadDone(generation: number, loaded: number, total: number): void {
+		if (!this.#isCurrent(generation) || this.#uploadComplete) {
+			return
+		}
+
+		this.#fireUpload('progress', loaded, total)
+		if (!this.#isCurrent(generation)) {
+			return
+		}
+
+		this.#uploadComplete = true
+		this.#fireUpload('load', loaded, total)
+		if (this.#isCurrent(generation)) {
+			this.#fireUpload('loadend', loaded, total)
 		}
 	}
 
@@ -568,11 +579,11 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 		if (this.#async && !this.#uploadComplete) {
 			this.#uploadComplete = true
 			this.#fireUpload('error')
-			if (generation !== this.#generation || !this.#sending) {
+			if (!this.#isCurrent(generation)) {
 				return
 			}
 			this.#fireUpload('loadend')
-			if (generation !== this.#generation || !this.#sending) {
+			if (!this.#isCurrent(generation)) {
 				return
 			}
 		}
@@ -582,20 +593,19 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 		if (this.#async) {
 			fireProgressEvent(this, 'progress', loaded, total)
 		}
-		if (generation !== this.#generation || !this.#sending) {
+		if (!this.#isCurrent(generation)) {
 			return
 		}
 
-		this.#state = 4
 		this.#sending = false
 		this.#cancel()
-		this.dispatchEvent(new Event('readystatechange'))
-		if (generation !== this.#generation || this.#state !== 4) {
+		this.#changeState(ReadyState.DONE)
+		if (!this.#isCurrentDone(generation)) {
 			return
 		}
 
 		fireProgressEvent(this, 'load', loaded, total)
-		if (generation === this.#generation && this.#state === 4) {
+		if (this.#isCurrentDone(generation)) {
 			fireProgressEvent(this, 'loadend', loaded, total)
 		}
 	}
@@ -604,8 +614,7 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 		this.#cancel()
 		this.#sending = false
 		this.#response.reset()
-		this.#state = 4
-		this.dispatchEvent(new Event('readystatechange'))
+		this.#changeState(ReadyState.DONE)
 		if (!this.#uploadComplete) {
 			this.#uploadComplete = true
 			this.#fireUpload(type)
@@ -614,6 +623,21 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 
 		fireProgressEvent(this, type)
 		fireProgressEvent(this, 'loadend')
+	}
+
+	#changeState(state: ReadyState): void {
+		this.#state = state
+		this.dispatchEvent(new Event('readystatechange'))
+	}
+
+	/** Whether the request that `generation` identifies is still the one being sent: no `open()` or `abort()` since. */
+	#isCurrent(generation: number): boolean {
+		return generation === this.#generation && this.#sending
+	}
+
+	/** Whether the request that `generation` identifies has completed and no listener has reopened or aborted it since. */
+	#isCurrentDone(generation: number): boolean {
+		return generation === this.#generation && this.#state === ReadyState.DONE
 	}
 
 	#fireUpload(type: string, loaded?: number, total?: number): void {
@@ -648,7 +672,7 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 					this.#scheduleTimeout()
 				}
 			},
-			Math.min(remaining, 2147483647),
+			Math.min(remaining, maxTimerDelay),
 		)
 		if (this.#options.autoUnref) {
 			this.#timer.unref()
@@ -688,12 +712,43 @@ const progressEventTypes = ['loadstart', 'progress', 'abort', 'error', 'timeout'
 const hasProgressListeners = (target: EventTarget): boolean =>
 	progressEventTypes.some((type) => getEventListeners(target, type).length > 0)
 
-const transmitsBody = (url: string): boolean => {
-	return ['http:', 'https:'].includes(new URL(url).protocol)
+const normalizeMethod = (method: string): string => {
+	if (!/^[!#$%&'*+.^_`|~\w-]+$/.test(method)) {
+		throw new DOMException('Invalid HTTP method', 'SyntaxError')
+	}
+	if (isForbiddenMethod(method)) {
+		throw new DOMException('Forbidden HTTP method', 'SecurityError')
+	}
+
+	return /^(DELETE|GET|HEAD|OPTIONS|POST|PUT)$/i.test(method) ? method.toUpperCase() : method
 }
 
-const invalidState = (): DOMException => {
-	return new DOMException('Invalid XMLHttpRequest state', 'InvalidStateError')
+const parseRequestURL = (
+	url: string,
+	base: string | undefined,
+	username: string | null | undefined,
+	password: string | null | undefined,
+): URL => {
+	const parsed = URL.parse(url, base)
+	if (parsed === null) {
+		throw new DOMException('Invalid URL', 'SyntaxError')
+	}
+	if (username != null) {
+		parsed.username = username
+	}
+	if (password != null) {
+		parsed.password = password
+	}
+
+	return parsed
+}
+
+/** Byte-case-insensitive order, as `getAllResponseHeaders()` requires. */
+const compareHeaderNames = ([a]: [string, string], [b]: [string, string]): number => {
+	const left = a.toUpperCase()
+	const right = b.toUpperCase()
+
+	return Number(left > right) - Number(left < right)
 }
 
 for (const name of ['UNSENT', 'OPENED', 'HEADERS_RECEIVED', 'LOADING', 'DONE'] as const) {

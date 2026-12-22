@@ -17,10 +17,10 @@ afterAll(async () => {
 
 describe.each([false, true])('sync=%s', (sync) => {
 	const latin1 = 'Héllo wørld naïve'
-	const bytes = Buffer.from(latin1, 'latin1')
-	const utf8 = new TextDecoder().decode(bytes)
+	const latin1Bytes = Buffer.from(latin1, 'latin1')
+	const utf8 = new TextDecoder().decode(latin1Bytes)
 	const dataURL = (charset: string) =>
-		`data:text/plain;charset=${charset};base64,${bytes.toString('base64')}`
+		`data:text/plain;charset=${charset};base64,${latin1Bytes.toString('base64')}`
 
 	it.each([
 		['/latin1', '', 'text/plain;charset=iso-8859-1'],
@@ -54,7 +54,7 @@ describe.each([false, true])('sync=%s', (sync) => {
 			expect(blob).toBeInstanceOf(Blob)
 			expect(blob.type).toBe(expected)
 			expect(Buffer.from(await blob.arrayBuffer())).toEqual(
-				path === '/latin1' ? bytes : Buffer.from('payload'),
+				path === '/latin1' ? latin1Bytes : Buffer.from('payload'),
 			)
 			expect(xhr.response).toBe(blob)
 		},

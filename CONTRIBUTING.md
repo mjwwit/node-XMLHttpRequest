@@ -64,7 +64,7 @@ The example requests a `data:` URL. Pass another URL as the first argument, for 
 
 ### Code layout
 
-`src/xhr.ts` owns the API and state transitions. Separate modules handle events, headers, body conversion, response decoding, options, HTTP and resource transport, and the synchronous worker bridge.
+`src/xhr.ts` owns the API and state transitions. Separate modules handle events, headers, request bodies, response data and text decoding, MIME types, options, HTTP and resource transport, and the synchronous worker bridge with its shared protocol.
 
 ## Continuous integration
 

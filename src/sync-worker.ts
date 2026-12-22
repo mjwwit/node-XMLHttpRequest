@@ -1,18 +1,20 @@
-import { isMarkedAsUntransferable, workerData, type MessagePort } from 'node:worker_threads'
-import type { SyncReply } from './sync.js'
-import type { RequestData } from './transport.js'
+import { isMarkedAsUntransferable, workerData } from 'node:worker_threads'
+import {
+	ControlSlot,
+	heartbeatInterval,
+	type SyncReply,
+	type WorkerInput,
+} from './sync-protocol.js'
+import { maxTimerDelay } from './timers.js'
 
-const { data, timeout, control, port } = workerData as {
-	data: RequestData
-	timeout: number
-	control: Int32Array<SharedArrayBuffer>
-	port: MessagePort
+const { data, timeout, control, port } = workerData as WorkerInput
+
+const beat = (): void => {
+	Atomics.add(control, ControlSlot.HEARTBEAT, 1)
 }
 
-Atomics.add(control, 1, 1)
-const heartbeat = setInterval(() => {
-	Atomics.add(control, 1, 1)
-}, 250)
+beat()
+const heartbeat = setInterval(beat, heartbeatInterval)
 let sent = false
 
 const finish = (reply: SyncReply): void => {
@@ -23,8 +25,8 @@ const finish = (reply: SyncReply): void => {
 	clearInterval(heartbeat)
 	port.postMessage(reply, transferList(reply))
 
-	Atomics.store(control, 0, 1)
-	Atomics.notify(control, 0)
+	Atomics.store(control, ControlSlot.DONE, 1)
+	Atomics.notify(control, ControlSlot.DONE)
 
 	port.close()
 }
@@ -44,7 +46,7 @@ process.on('unhandledRejection', (error: unknown) =>
 void (async () => {
 	const controller = new AbortController()
 	const timer =
-		timeout > 0 && timeout <= 2147483647
+		timeout > 0 && timeout <= maxTimerDelay
 			? setTimeout(
 					() => controller.abort(new DOMException('Request timed out', 'TimeoutError')),
 					timeout,
