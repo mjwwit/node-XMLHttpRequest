@@ -479,6 +479,25 @@ it('reports upload progress before upload load/loadend', async () => {
 	expect(progress).toMatchObject({ loaded: 7, total: 7, lengthComputable: true })
 })
 
+it('fires no upload events for a data: URL, which never transmits the body', async () => {
+	const xhr = new XMLHttpRequest()
+	const events: string[] = []
+	for (const type of ['loadstart', 'progress', 'load', 'error', 'abort', 'loadend']) {
+		xhr.upload.addEventListener(type, () => events.push(`upload.${type}`))
+	}
+	for (const type of ['loadstart', 'load', 'error', 'abort', 'loadend']) {
+		xhr.addEventListener(type, () => events.push(type))
+	}
+	xhr.open('POST', 'data:,hello')
+	const done = completed(xhr)
+
+	xhr.send('abc')
+	await done
+
+	expect(xhr.responseText).toBe('hello')
+	expect(events).toEqual(['loadstart', 'load', 'loadend'])
+})
+
 it('terminates an incomplete upload when the server responds early', async () => {
 	const xhr = new XMLHttpRequest()
 	const events: string[] = []
