@@ -464,7 +464,7 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 		const controller = new AbortController()
 
 		this.#controller = controller
-		this.#startedAt = Date.now()
+		this.#startedAt = performance.now()
 		this.#uploadComplete = prepared === null
 		this.emit('loadstart')
 
@@ -643,10 +643,10 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 			return
 		}
 
-		const remaining = Math.max(0, this.#timeout - (Date.now() - this.#startedAt))
+		const remaining = Math.max(0, this.#timeout - (performance.now() - this.#startedAt))
 		this.#timer = setTimeout(
 			() => {
-				if (Date.now() - this.#startedAt >= this.#timeout) {
+				if (performance.now() - this.#startedAt >= this.#timeout) {
 					this.#fail('timeout')
 				} else {
 					this.#scheduleTimeout()
