@@ -74,6 +74,11 @@ export const performRequest = async (
 	return requestURL({ ...data, headers, body: encoded.bytes }, { signal, observer, redirects: 0 })
 }
 
+/** Selects the options the transport reads, so callers can pass them to a worker. */
+export const transportOptions = (options: Options): Options => {
+	return pickOptions(options, transportOptionKeys)
+}
+
 const requestURL = (data: EncodedRequest, context: Context): Promise<Result> => {
 	const url = new URL(data.url)
 
@@ -391,15 +396,35 @@ const responseURL = (url: URL): string => {
 	return result.href
 }
 
-const tlsOptions = (
+const tlsOptionKeys = [
+	'pfx',
+	'key',
+	'passphrase',
+	'cert',
+	'ca',
+	'ciphers',
+	'rejectUnauthorized',
+] as const satisfies readonly (keyof Options)[]
+
+const transportOptionKeys = [
+	...tlsOptionKeys,
+	'agent',
+	'autoUnref',
+	'allowFileSystemResources',
+	'followRedirects',
+	'maxRedirects',
+	'maxResponseSize',
+] as const satisfies readonly (keyof Options)[]
+
+const tlsOptions = (options: Options): Pick<Options, (typeof tlsOptionKeys)[number]> => {
+	return pickOptions(options, tlsOptionKeys)
+}
+
+const pickOptions = <Key extends keyof Options>(
 	options: Options,
-): Pick<
-	Options,
-	'pfx' | 'key' | 'passphrase' | 'cert' | 'ca' | 'ciphers' | 'rejectUnauthorized'
-> => {
+	keys: readonly Key[],
+): Pick<Options, Key> => {
 	return Object.fromEntries(
-		['pfx', 'key', 'passphrase', 'cert', 'ca', 'ciphers', 'rejectUnauthorized']
-			.filter((key) => Object.hasOwn(options, key))
-			.map((key) => [key, Reflect.get(options, key)]),
-	)
+		keys.filter((key) => Object.hasOwn(options, key)).map((key) => [key, options[key]]),
+	) as Pick<Options, Key>
 }

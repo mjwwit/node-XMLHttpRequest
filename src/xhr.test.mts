@@ -293,6 +293,7 @@ it('rejects custom sync agents clearly', () => {
 	xhr.open('GET', url, false)
 
 	expect(() => xhr.send()).toThrow('Custom agents are not supported')
+	expect(xhr.readyState).toBe(1)
 
 	agent.destroy()
 })

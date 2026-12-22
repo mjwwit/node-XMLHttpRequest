@@ -1,64 +1,105 @@
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { Worker, MessageChannel, receiveMessageOnPort } from 'node:worker_threads'
-import type { RequestData, Result } from './transport.js'
+import { MessageChannel, receiveMessageOnPort, Worker, type MessagePort } from 'node:worker_threads'
+import { transportOptions, type RequestData, type Result } from './transport.js'
 
 export type SyncReply = { ok: true; result: Result } | { ok: false; name: string; message: string }
 
 export const performSync = (data: RequestData, timeout: number): Result => {
-	if (data.options.agent && typeof data.options.agent === 'object') {
-		throw new TypeError('Custom agents are not supported for synchronous requests')
-	}
-
-	const {
-		xmlParser: _parser,
-		textDecoder: _decoder,
-		documentSerializer: _serializer,
-		...options
-	} = data.options
 	const control = new Int32Array(new SharedArrayBuffer(8))
 	const channel = new MessageChannel()
-	const worker = new Worker(join(__dirname, 'sync-worker.js'), {
-		workerData: { data: { ...data, options }, timeout, control, port: channel.port2 },
-		transferList: [channel.port2],
-	})
-	worker.on('error', () => {})
-
-	const deadline = timeout === 0 ? Infinity : Date.now() + timeout
-	let heartbeat = 0
-	let aliveAt = Date.now()
+	let worker: Worker | undefined
 
 	try {
-		while (Atomics.load(control, 0) === 0) {
-			if (Date.now() >= deadline) {
-				throw new DOMException('Request timed out', 'TimeoutError')
-			}
-
-			Atomics.wait(control, 0, 0, Math.min(1000, Math.max(0, deadline - Date.now())))
-			const current = Atomics.load(control, 1)
-
-			if (current !== heartbeat) {
-				heartbeat = current
-				aliveAt = Date.now()
-			}
-
-			if (Date.now() - aliveAt > 30000) {
-				throw new DOMException('Synchronous transport worker stopped responding', 'NetworkError')
-			}
-		}
-
-		const packet = receiveMessageOnPort(channel.port1) as { message: SyncReply } | undefined
-
-		if (!packet) {
-			throw new DOMException('Synchronous transport worker returned no result', 'NetworkError')
-		}
-
-		if (!packet.message.ok) {
-			throw new DOMException(packet.message.message, packet.message.name)
-		}
-
-		return packet.message.result
+		worker = startWorker(
+			{ ...data, options: transportOptions(data.options) },
+			timeout,
+			control,
+			channel.port2,
+		)
+		return awaitReply(control, channel.port1, timeout)
 	} finally {
 		channel.port1.close()
-		void worker.terminate()
+		channel.port2.close()
+		void worker?.terminate()
 	}
+}
+
+const workerScript = join(__dirname, 'sync-worker.js')
+const startupTimeout = 5000
+const stallTimeout = 30000
+const pollInterval = 1000
+
+const startWorker = (
+	data: RequestData,
+	timeout: number,
+	control: Int32Array<SharedArrayBuffer>,
+	port: MessagePort,
+): Worker => {
+	if (!existsSync(workerScript)) {
+		throw new DOMException(
+			`Synchronous transport worker not found: ${workerScript}`,
+			'NetworkError',
+		)
+	}
+
+	try {
+		const worker = new Worker(workerScript, {
+			workerData: { data, timeout, control, port },
+			transferList: [port],
+		})
+		worker.on('error', () => {})
+
+		return worker
+	} catch (error) {
+		throw new DOMException(
+			`Synchronous transport worker failed to start: ${error instanceof Error ? error.message : String(error)}`,
+			'NetworkError',
+		)
+	}
+}
+
+const awaitReply = (
+	control: Int32Array<SharedArrayBuffer>,
+	port: MessagePort,
+	timeout: number,
+): Result => {
+	const startedAt = Date.now()
+	const deadline = timeout === 0 ? Infinity : startedAt + timeout
+	let heartbeat = 0
+	let aliveAt = startedAt
+
+	while (Atomics.load(control, 0) === 0) {
+		if (Date.now() >= deadline) {
+			throw new DOMException('Request timed out', 'TimeoutError')
+		}
+
+		Atomics.wait(control, 0, 0, Math.min(pollInterval, Math.max(0, deadline - Date.now())))
+		const current = Atomics.load(control, 1)
+
+		if (current !== heartbeat) {
+			heartbeat = current
+			aliveAt = Date.now()
+		}
+
+		if (heartbeat === 0 && Date.now() - startedAt > startupTimeout) {
+			throw new DOMException('Synchronous transport worker did not start', 'NetworkError')
+		}
+
+		if (Date.now() - aliveAt > stallTimeout) {
+			throw new DOMException('Synchronous transport worker stopped responding', 'NetworkError')
+		}
+	}
+
+	const packet = receiveMessageOnPort(port) as { message: SyncReply } | undefined
+
+	if (!packet) {
+		throw new DOMException('Synchronous transport worker returned no result', 'NetworkError')
+	}
+
+	if (!packet.message.ok) {
+		throw new DOMException(packet.message.message, packet.message.name)
+	}
+
+	return packet.message.result
 }
