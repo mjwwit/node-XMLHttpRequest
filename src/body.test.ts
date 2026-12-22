@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
-import { decodeText, extractBody } from './body.js'
-import { ResponseData } from './response.js'
+import { decodeText, extractBody } from '#lib/body.js'
+import { ResponseData } from '#lib/response.js'
 
 it.each([
 	['UTF-8', 'efbbbfc3a9'],

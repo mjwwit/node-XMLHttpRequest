@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events'
 import { extractBody } from './body.js'
 /**
  * API documentation adapted from TypeScript 7.0.2's lib.dom.d.ts.
@@ -86,7 +87,7 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 	/**
 	 * The XMLHttpRequest **`upload`** property returns an event target that can be observed to monitor an upload's progress.
 	 *
-	 * Upload progress events are available for asynchronous requests. Synchronous requests do not dispatch upload progress events.
+	 * Upload progress events are available for asynchronous requests whose upload listeners were registered before `send()`. Synchronous requests do not dispatch upload progress events.
 	 *
 	 * [MDN Reference](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/upload)
 	 */
@@ -109,6 +110,7 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 	#credentials = false
 	#generation = 0
 	#uploadComplete = true
+	#uploadListeners = false
 
 	/** Creates an XHR client with optional Node-specific transport, parsing and decoding options. */
 	constructor(options: Options = {}) {
@@ -466,13 +468,14 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 		this.#controller = controller
 		this.#startedAt = performance.now()
 		this.#uploadComplete = extracted.content === null || !transmitsBody(this.#url)
+		this.#uploadListeners = hasProgressListeners(this.upload)
 		fireProgressEvent(this, 'loadstart')
 
 		if (!active()) {
 			return
 		}
 		if (!this.#uploadComplete) {
-			fireProgressEvent(this.upload, 'loadstart', 0, extracted.length)
+			this.#fireUpload('loadstart', 0, extracted.length)
 		}
 		if (!active()) {
 			return
@@ -507,15 +510,15 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 					return
 				}
 
-				fireProgressEvent(this.upload, 'progress', loaded, total)
+				this.#fireUpload('progress', loaded, total)
 				if (!active()) {
 					return
 				}
 
 				this.#uploadComplete = true
-				fireProgressEvent(this.upload, 'load', loaded, total)
+				this.#fireUpload('load', loaded, total)
 				if (active()) {
-					fireProgressEvent(this.upload, 'loadend', loaded, total)
+					this.#fireUpload('loadend', loaded, total)
 				}
 			},
 		}).then(
@@ -564,11 +567,11 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 
 		if (this.#async && !this.#uploadComplete) {
 			this.#uploadComplete = true
-			fireProgressEvent(this.upload, 'error')
+			this.#fireUpload('error')
 			if (generation !== this.#generation || !this.#sending) {
 				return
 			}
-			fireProgressEvent(this.upload, 'loadend')
+			this.#fireUpload('loadend')
 			if (generation !== this.#generation || !this.#sending) {
 				return
 			}
@@ -605,12 +608,18 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 		this.dispatchEvent(new Event('readystatechange'))
 		if (!this.#uploadComplete) {
 			this.#uploadComplete = true
-			fireProgressEvent(this.upload, type)
-			fireProgressEvent(this.upload, 'loadend')
+			this.#fireUpload(type)
+			this.#fireUpload('loadend')
 		}
 
 		fireProgressEvent(this, type)
 		fireProgressEvent(this, 'loadend')
+	}
+
+	#fireUpload(type: string, loaded?: number, total?: number): void {
+		if (this.#uploadListeners) {
+			fireProgressEvent(this.upload, type, loaded, total)
+		}
 	}
 
 	#total(): number {
@@ -673,6 +682,11 @@ const responseTypes: readonly string[] = [
 const isResponseType = (value: string): value is XMLHttpRequestResponseType => {
 	return responseTypes.includes(value)
 }
+
+const progressEventTypes = ['loadstart', 'progress', 'abort', 'error', 'timeout', 'load', 'loadend']
+
+const hasProgressListeners = (target: EventTarget): boolean =>
+	progressEventTypes.some((type) => getEventListeners(target, type).length > 0)
 
 const transmitsBody = (url: string): boolean => {
 	return ['http:', 'https:'].includes(new URL(url).protocol)

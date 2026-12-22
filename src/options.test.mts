@@ -6,9 +6,9 @@ import { setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import type { Worker } from 'node:worker_threads'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { XMLHttpRequest } from '../dist/xhr.js'
-import { normalizeOptions, type Options } from './options.js'
-import { completed, request, startServer } from './test-support/xhr.mjs'
+import { normalizeOptions, type Options } from '#lib/options.js'
+import { XMLHttpRequest } from '#lib/xhr.js'
+import { echo, request, send, startServer } from './test-support/xhr.mjs'
 
 let server: Worker
 let url: string
@@ -33,6 +33,12 @@ it.each([
 	expect(JSON.parse(output)).toEqual(
 		Array.from({ length: count }, () => ({ name: 'DeprecationWarning', code: 'XHR_SYNC' })),
 	)
+})
+
+it('lets the process exit with a request in flight when autoUnref is set', () => {
+	const script = fileURLToPath(new URL('./test-support/auto-unref.mts', import.meta.url))
+
+	expect(() => execFileSync(process.execPath, [script, url], { timeout: 5000 })).not.toThrow()
 })
 
 it('disabled sync policy rejects send without warnings', () => {
@@ -82,13 +88,11 @@ it('reuses a caller-supplied async keep-alive agent across repeated requests', a
 	try {
 		for (let index = 0; index < 22; index++) {
 			xhr.open('GET', url + '/echo')
-			const done = completed(xhr)
 
-			xhr.send()
-			await done
+			await send(xhr, false)
 
 			expect(xhr.status).toBe(200)
-			const response = JSON.parse(xhr.responseText) as { socket: number }
+			const response = echo(xhr)
 			sockets.add(response.socket)
 		}
 
@@ -99,7 +103,8 @@ it('reuses a caller-supplied async keep-alive agent across repeated requests', a
 })
 
 it('supports repeated async requests across short server keep-alive timeouts', async () => {
-	const server = createServer({ keepAliveTimeout: 200 }, (_req, res) => res.end('hello\n'))
+	const keepAliveTimeout = 50
+	const server = createServer({ keepAliveTimeout }, (_req, res) => res.end('hello\n'))
 	const agent = new Agent({ keepAlive: true, keepAliveMsecs: 2000 })
 	const xhr = new XMLHttpRequest({ agent })
 
@@ -109,12 +114,10 @@ it('supports repeated async requests across short server keep-alive timeouts', a
 		const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 
 		for (let index = 0; index < 22; index++) {
-			await setTimeout(200)
+			await setTimeout(keepAliveTimeout)
 			xhr.open('GET', url)
-			const done = completed(xhr)
 
-			xhr.send()
-			await done
+			await send(xhr, false)
 
 			expect(xhr.status).toBe(200)
 			expect(xhr.responseText).toBe('hello\n')

@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
-import { noBody } from '../dist/body.js'
-import type { performSync as PerformSync } from './sync.js'
+import { noBody } from '#lib/body.js'
+import type { performSync as PerformSync } from '#lib/sync.js'
 import { startServer } from './test-support/xhr.mjs'
 
 const isolatedTransport = (): { directory: string; run: typeof PerformSync } => {
@@ -51,24 +51,29 @@ it('fails fast when the worker script is missing', () => {
 	}
 })
 
-it('detects a worker that exits before starting, even with unlimited request timeout', () => {
+it.each([
+	['exits before starting', 'process.exit(2)', 'Synchronous transport worker did not start'],
+	[
+		'stops sending heartbeats',
+		"Atomics.add(require('node:worker_threads').workerData.control, 1, 1); for (;;) {}",
+		'Synchronous transport worker stopped responding',
+	],
+])('detects a worker that %s, even with unlimited request timeout', (_, script, message) => {
 	const { directory, run } = isolatedTransport()
 
 	try {
-		writeFileSync(join(directory, 'sync-worker.js'), 'process.exit(2);\n')
+		writeFileSync(join(directory, 'sync-worker.js'), `${script}\n`)
 
 		expect(() =>
-			run({ url: 'data:,x', method: 'GET', headers: {}, body: noBody, options: {} }, 0),
-		).toThrow(
-			expect.objectContaining({
-				name: 'NetworkError',
-				message: 'Synchronous transport worker did not start',
+			run({ url: 'data:,x', method: 'GET', headers: {}, body: noBody, options: {} }, 0, {
+				startup: 200,
+				stall: 200,
 			}),
-		)
+		).toThrow(expect.objectContaining({ name: 'NetworkError', message }))
 	} finally {
 		rmSync(directory, { recursive: true, force: true })
 	}
-}, 15000)
+})
 
 it('honors --use-env-proxy for async requests and in the sync transport worker', async () => {
 	const { server, url } = await startServer()
