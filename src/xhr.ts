@@ -1,4 +1,4 @@
-import { prepareBody } from './body.js'
+import { extractBody } from './body.js'
 /**
  * API documentation adapted from TypeScript 7.0.2's lib.dom.d.ts.
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -436,7 +436,7 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 			throw new TypeError('Custom agents are not supported for synchronous requests')
 		}
 
-		const prepared = prepareBody(
+		const extracted = extractBody(
 			['GET', 'HEAD'].includes(this.#method) ? null : body,
 			this.#options,
 		)
@@ -444,7 +444,7 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 			url: this.#url,
 			method: this.#method,
 			headers: { ...this.#headers },
-			body: prepared,
+			body: extracted,
 			options: this.#options,
 		}
 		this.#sending = true
@@ -467,14 +467,14 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 
 		this.#controller = controller
 		this.#startedAt = performance.now()
-		this.#uploadComplete = prepared === null || !transmitsBody(this.#url)
+		this.#uploadComplete = extracted.content === null || !transmitsBody(this.#url)
 		this.emit('loadstart')
 
 		if (!active()) {
 			return
 		}
 		if (!this.#uploadComplete) {
-			this.upload.emit('loadstart')
+			this.upload.emit('loadstart', 0, extracted.length)
 		}
 		if (!active()) {
 			return

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { decodeText, prepareBody } from './body.js'
+import { decodeText, extractBody } from './body.js'
 import { ResponseData } from './response.js'
 
 it.each([
@@ -42,7 +42,7 @@ it('encodes FormData byte-for-byte like fetch', async () => {
 	form.append('unnamed', new File(['x'], ''))
 	form.append('unicode ✓', '✓')
 
-	const body = prepareBody(form, {}) as Blob
+	const body = extractBody(form, {}).content as Blob
 	const expected = new Response(form)
 
 	expect(body.type).toMatch(/^multipart\/form-data; boundary=/)

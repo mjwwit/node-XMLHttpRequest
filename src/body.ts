@@ -1,50 +1,50 @@
 import { randomUUID } from 'node:crypto'
 import type { Options } from './options.js'
 
-export interface TextBody {
-	text: string
-	contentType: string
+export interface ExtractedBody {
+	content: Uint8Array<ArrayBuffer> | Blob | null
+	length: number
+	contentType: string | null
 	forceUTF8: boolean
 }
 
-export type Body = string | Uint8Array<ArrayBuffer> | Blob | TextBody | null
+export const noBody: ExtractedBody = Object.freeze({
+	content: null,
+	length: 0,
+	contentType: null,
+	forceUTF8: false,
+})
 
-export interface EncodedBody {
-	content: Uint8Array<ArrayBuffer> | Blob | null
-	contentType: string | null
-	forceUTF8?: boolean
-}
-
-export const prepareBody = (
+export const extractBody = (
 	body: Document | XMLHttpRequestBodyInit | null | undefined,
 	options: Options,
-): Body => {
+): ExtractedBody => {
 	if (body == null) {
-		return null
+		return noBody
 	}
 
-	if (typeof body === 'string' || body instanceof Blob) {
-		return body
+	if (typeof body === 'string') {
+		return utf8Text(body, 'text/plain;charset=UTF-8', true)
+	}
+
+	if (body instanceof Blob) {
+		return blobBody(body)
 	}
 
 	if (body instanceof FormData) {
-		return multipartBody(body)
+		return blobBody(multipartBody(body))
 	}
 
 	if (body instanceof URLSearchParams) {
-		return {
-			text: body.toString(),
-			contentType: 'application/x-www-form-urlencoded;charset=UTF-8',
-			forceUTF8: false,
-		}
+		return utf8Text(body.toString(), 'application/x-www-form-urlencoded;charset=UTF-8', false)
 	}
 
 	if (body instanceof ArrayBuffer) {
-		return new Uint8Array(body.slice(0))
+		return bytesBody(new Uint8Array(body.slice(0)))
 	}
 
 	if (ArrayBuffer.isView(body)) {
-		return new Uint8Array(new Uint8Array(body.buffer, body.byteOffset, body.byteLength))
+		return bytesBody(new Uint8Array(new Uint8Array(body.buffer, body.byteOffset, body.byteLength)))
 	}
 
 	if (typeof body === 'object' && 'nodeType' in body && body.nodeType === 9) {
@@ -52,45 +52,12 @@ export const prepareBody = (
 			throw new TypeError('send(Document) requires documentSerializer')
 		}
 
-		return {
-			text: options.documentSerializer(body),
-			contentType:
-				body.contentType === 'text/html'
-					? 'text/html;charset=UTF-8'
-					: 'application/xml;charset=UTF-8',
-			forceUTF8: true,
-		}
+		const contentType =
+			body.contentType === 'text/html' ? 'text/html;charset=UTF-8' : 'application/xml;charset=UTF-8'
+		return utf8Text(options.documentSerializer(body), contentType, true)
 	}
 
-	return String(body as unknown)
-}
-
-export const encodeBody = (body: Body): EncodedBody => {
-	if (body === null) {
-		return { content: null, contentType: null }
-	}
-
-	if (typeof body === 'string') {
-		return {
-			content: new TextEncoder().encode(body),
-			contentType: 'text/plain;charset=UTF-8',
-			forceUTF8: true,
-		}
-	}
-
-	if (body instanceof Uint8Array) {
-		return { content: body, contentType: null }
-	}
-
-	if (body instanceof Blob) {
-		return { content: body, contentType: body.type || null }
-	}
-
-	return {
-		content: new TextEncoder().encode(body.text),
-		contentType: body.contentType,
-		forceUTF8: body.forceUTF8,
-	}
+	return utf8Text(String(body as unknown), 'text/plain;charset=UTF-8', true)
 }
 
 export const decodeText = (
@@ -178,3 +145,16 @@ const escapeQuoted = (value: string): string =>
 	value.replaceAll('\n', '%0A').replaceAll('\r', '%0D').replaceAll('"', '%22')
 
 const normalizeLineBreaks = (value: string): string => value.replace(/\r?\n|\r/g, '\r\n')
+
+const utf8Text = (text: string, contentType: string, forceUTF8: boolean): ExtractedBody => {
+	const content = new TextEncoder().encode(text)
+	return { content, length: content.byteLength, contentType, forceUTF8 }
+}
+
+const bytesBody = (content: Uint8Array<ArrayBuffer>): ExtractedBody => {
+	return { content, length: content.byteLength, contentType: null, forceUTF8: false }
+}
+
+const blobBody = (content: Blob): ExtractedBody => {
+	return { content, length: content.size, contentType: content.type || null, forceUTF8: false }
+}

@@ -10,7 +10,7 @@ import {
 	createInflate,
 	createZstdDecompress,
 } from 'node:zlib'
-import { encodeBody, type Body, type EncodedBody } from './body.js'
+import { noBody, type ExtractedBody } from './body.js'
 import { utf8ContentType } from './mime.js'
 import type { Options } from './options.js'
 
@@ -18,7 +18,7 @@ export interface RequestData {
 	url: string
 	method: string
 	headers: Record<string, string>
-	body: Body
+	body: ExtractedBody
 	options: Options
 }
 
@@ -41,10 +41,6 @@ export interface Observer {
 	upload?: (loaded: number, total: number) => void
 }
 
-interface EncodedRequest extends Omit<RequestData, 'body'> {
-	body: EncodedBody['content']
-}
-
 interface Context {
 	signal: AbortSignal
 	observer: Observer
@@ -56,28 +52,28 @@ export const performRequest = async (
 	signal: AbortSignal,
 	observer: Observer = {},
 ): Promise<Result> => {
-	const encoded = encodeBody(data.body)
+	const { body } = data
 
 	const headers = Object.assign(
 		Object.create(null) as Record<string, string>,
 		{ accept: '*/*', 'user-agent': 'node-XMLHttpRequest' },
 		data.headers,
 	)
-	if (encoded.contentType && !headers['content-type']) {
-		headers['content-type'] = encoded.contentType
+	if (body.contentType && !headers['content-type']) {
+		headers['content-type'] = body.contentType
 	}
 
-	if (encoded.forceUTF8 && headers['content-type']) {
+	if (body.forceUTF8 && headers['content-type']) {
 		headers['content-type'] = utf8ContentType(headers['content-type'])
 	}
 
-	if (encoded.content !== null) {
-		headers['content-length'] = String(contentSize(encoded.content))
+	if (body.content !== null) {
+		headers['content-length'] = String(body.length)
 	} else if (['POST', 'PUT'].includes(data.method)) {
 		headers['content-length'] = '0'
 	}
 
-	return requestURL({ ...data, headers, body: encoded.content }, { signal, observer, redirects: 0 })
+	return requestURL({ ...data, headers }, { signal, observer, redirects: 0 })
 }
 
 /** Selects the options the transport reads, so callers can pass them to a worker. */
@@ -85,7 +81,7 @@ export const transportOptions = (options: Options): Options => {
 	return pickOptions(options, transportOptionKeys)
 }
 
-const requestURL = (data: EncodedRequest, context: Context): Promise<Result> => {
+const requestURL = (data: RequestData, context: Context): Promise<Result> => {
 	const url = new URL(data.url)
 
 	if (url.protocol === 'data:' || url.protocol === 'file:') {
@@ -99,7 +95,7 @@ const requestURL = (data: EncodedRequest, context: Context): Promise<Result> => 
 	return requestHTTP(url, data, context)
 }
 
-const requestHTTP = (url: URL, data: EncodedRequest, context: Context): Promise<Result> => {
+const requestHTTP = (url: URL, data: RequestData, context: Context): Promise<Result> => {
 	const { method, headers, body, options } = data
 	const { signal, observer } = context
 
@@ -133,15 +129,15 @@ const requestHTTP = (url: URL, data: EncodedRequest, context: Context): Promise<
 			}
 		})
 
-		if (body === null) {
+		const { content, length } = body
+		if (content === null) {
 			req.end()
 			return
 		}
 
-		pipeline(body instanceof Blob ? body.stream() : [body], req, (error) => {
+		pipeline(content instanceof Blob ? content.stream() : [content], req, (error) => {
 			if (!error && !signal.aborted) {
-				const size = contentSize(body)
-				observer.upload?.(size, size)
+				observer.upload?.(length, length)
 			}
 		})
 	})
@@ -155,14 +151,10 @@ const acceptedEncodings = (url: URL, headers: Record<string, string>): string =>
 	return url.protocol === 'https:' ? 'gzip, deflate, br, zstd' : 'gzip, deflate'
 }
 
-const contentSize = (content: Uint8Array | Blob): number => {
-	return content instanceof Blob ? content.size : content.byteLength
-}
-
 const handleResponse = (
 	res: IncomingMessage,
 	url: URL,
-	data: EncodedRequest,
+	data: RequestData,
 	context: Context,
 ): Promise<Result> => {
 	const status = res.statusCode ?? 0
@@ -212,7 +204,7 @@ const followRedirect = (
 	location: string,
 	status: number,
 	url: URL,
-	data: EncodedRequest,
+	data: RequestData,
 	context: Context,
 ): Promise<Result> => {
 	if (context.redirects >= (data.options.maxRedirects ?? 20)) {
@@ -279,7 +271,7 @@ const followRedirect = (
 			headers,
 			options,
 			method: toGet ? 'GET' : data.method,
-			body: toGet ? null : data.body,
+			body: toGet ? noBody : data.body,
 		},
 		{ ...context, redirects: context.redirects + 1 },
 	)
@@ -360,7 +352,7 @@ const contentDecoders = new Map<string, () => Transform>([
 	['zstd', createZstdDecompress],
 ])
 
-const readResource = async (url: URL, data: EncodedRequest, context: Context): Promise<Result> => {
+const readResource = async (url: URL, data: RequestData, context: Context): Promise<Result> => {
 	let bytes: Uint8Array<ArrayBuffer>
 	let contentType = ''
 
@@ -397,7 +389,7 @@ const readResource = async (url: URL, data: EncodedRequest, context: Context): P
 
 const readLocalFile = async (
 	url: URL,
-	data: EncodedRequest,
+	data: RequestData,
 	signal: AbortSignal,
 ): Promise<Uint8Array<ArrayBuffer>> => {
 	if (data.options.allowFileSystemResources !== true) {
