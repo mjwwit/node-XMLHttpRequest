@@ -97,6 +97,55 @@ it.each(['/text', '/binary', '/gzip'])(
 	},
 )
 
+it.each([
+	['an encoded', '/encoded?codings=gzip', false],
+	['an identity', '/fixed-headers', true],
+])('reports progress for %s response against its decoded length', async (_, path, computable) => {
+	const xhr = new XMLHttpRequest()
+	const progress: [number, number, boolean][] = []
+	xhr.onprogress = (event) => progress.push([event.loaded, event.total, event.lengthComputable])
+	xhr.open('GET', url + path)
+	const done = completed(xhr)
+
+	xhr.send()
+	await done
+
+	const size = Buffer.byteLength(xhr.responseText)
+	expect(progress.at(-1)).toEqual([size, computable ? size : 0, computable])
+})
+
+it.each([
+	['HTTP', () => url, {}, 'gzip, deflate'],
+	['HTTPS', () => tlsURL, {}, 'gzip, deflate, br, zstd'],
+	['a Range request', () => url, { range: 'bytes=0-1' }, 'identity'],
+])('sends the Accept-Encoding that fetch sends for %s', async (_, base, headers, expected) => {
+	const xhr = new XMLHttpRequest({ rejectUnauthorized: false })
+	xhr.open('GET', base() + '/echo')
+	for (const [name, value] of Object.entries(headers)) {
+		xhr.setRequestHeader(name, value)
+	}
+	const done = completed(xhr)
+
+	xhr.send()
+	await done
+
+	const echoed = JSON.parse(xhr.responseText) as { headers: Record<string, string> }
+	expect(echoed.headers['accept-encoding']).toBe(expected)
+})
+
+it('keeps an Accept-Encoding set with disableHeaderCheck', async () => {
+	const xhr = new XMLHttpRequest({ disableHeaderCheck: true })
+	xhr.open('GET', url + '/echo')
+	xhr.setRequestHeader('Accept-Encoding', 'br')
+	const done = completed(xhr)
+
+	xhr.send()
+	await done
+
+	const echoed = JSON.parse(xhr.responseText) as { headers: Record<string, string> }
+	expect(echoed.headers['accept-encoding']).toBe('br')
+})
+
 describe.each([false, true])('sync=%s', (sync) => {
 	it.each(['none', 'connection', 'upgrade'])(
 		'rejects malformed HTTP 101 responses with %s headers',

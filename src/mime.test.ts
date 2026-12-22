@@ -33,6 +33,7 @@ it('HTML parsing requires document response type; XML default remains available'
 		status: 200,
 		statusText: 'OK',
 		headers: { 'content-type': 'text/html' },
+		expectedLength: 0,
 	}
 	response.bytes = Buffer.from('<html/>')
 

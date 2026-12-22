@@ -235,6 +235,7 @@ const encodedResponse = (res: ServerResponse, url: URL): void => {
 
 	res.writeHead(Number(url.searchParams.get('status') ?? 200), {
 		'content-encoding': codings,
+		'content-length': bytes.length,
 		'content-type': 'text/plain;charset=utf-8',
 	})
 	res.end(bytes)

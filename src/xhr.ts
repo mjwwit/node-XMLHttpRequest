@@ -616,7 +616,7 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 	}
 
 	#total(): number {
-		return Number(this.#response.head?.headers['content-length']) || 0
+		return this.#response.head?.expectedLength ?? 0
 	}
 
 	#cancel(): void {
