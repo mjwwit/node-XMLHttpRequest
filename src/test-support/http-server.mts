@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { Readable } from 'node:stream'
 import { TLSSocket } from 'node:tls'
 import { parentPort } from 'node:worker_threads'
-import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib'
+import { brotliCompressSync, deflateSync, gzipSync, zstdCompressSync } from 'node:zlib'
 
 const storage = new Map<string, { chunks: Buffer[]; length: number }>()
 const sockets = new WeakMap<IncomingMessage['socket'], number>()
@@ -210,6 +210,9 @@ const encodedResponse = (res: ServerResponse, url: URL): void => {
 				break
 			case 'br':
 				bytes = brotliCompressSync(bytes)
+				break
+			case 'zstd':
+				bytes = zstdCompressSync(bytes)
 				break
 		}
 

@@ -4,7 +4,12 @@ import { request as httpRequest, type IncomingMessage } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { pipeline, type Readable, type Transform } from 'node:stream'
 import { fileURLToPath } from 'node:url'
-import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib'
+import {
+	createBrotliDecompress,
+	createGunzip,
+	createInflate,
+	createZstdDecompress,
+} from 'node:zlib'
 import { encodeBody, type Body, type EncodedBody } from './body.js'
 import { utf8ContentType } from './mime.js'
 import type { Options } from './options.js'
@@ -332,6 +337,7 @@ const contentDecoders = new Map<string, () => Transform>([
 	['x-gzip', createGunzip],
 	['deflate', createInflate],
 	['br', createBrotliDecompress],
+	['zstd', createZstdDecompress],
 ])
 
 const readResource = async (url: URL, data: EncodedRequest, context: Context): Promise<Result> => {

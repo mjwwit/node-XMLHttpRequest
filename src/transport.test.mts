@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { Agent } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -46,6 +47,20 @@ it('reports unsolicited HTTP upgrades as asynchronous network errors', async () 
 	await failed(xhr, false)
 
 	expect(xhr.status).toBe(0)
+})
+
+it('fails instead of bypassing a custom agent when a redirect changes the scheme', async () => {
+	const agent = new Agent()
+	const xhr = new XMLHttpRequest({ agent, rejectUnauthorized: false })
+	xhr.open('GET', url + '/redirect?to=' + encodeURIComponent(tlsURL + '/echo'))
+
+	try {
+		await failed(xhr, false)
+
+		expect(xhr.status).toBe(0)
+	} finally {
+		agent.destroy()
+	}
 })
 
 it('rejects unsolicited HTTP upgrades with unlimited synchronous timeout', async () => {
@@ -150,6 +165,8 @@ describe.each([false, true])('sync=%s', (sync) => {
 		'gzip, br',
 		'br, gzip',
 		'gzip, deflate, br',
+		'zstd',
+		'zstd, gzip',
 		'gzip, gzip',
 		'gzip,',
 		', gzip',
