@@ -41,3 +41,38 @@ it('preserves handler registration order, replacement and removal', () => {
 	expect(order).toEqual([3, 2])
 	expect(target.dispatchEvent(new ProgressEvent('load'))).toBe(true)
 })
+
+it('passes the event init through to Event', () => {
+	const event = new ProgressEvent('progress', {
+		bubbles: true,
+		cancelable: true,
+		composed: true,
+		lengthComputable: true,
+		loaded: 1,
+		total: 2,
+	})
+
+	expect(event).toMatchObject({
+		bubbles: true,
+		cancelable: true,
+		composed: true,
+		lengthComputable: true,
+		loaded: 1,
+		total: 2,
+	})
+})
+
+it('converts progress init members like WebIDL double and boolean', () => {
+	const event = new ProgressEvent('progress', {
+		lengthComputable: 'yes' as unknown as boolean,
+		loaded: 1.9,
+		total: '7' as unknown as number,
+	})
+
+	expect([event.lengthComputable, event.loaded, event.total]).toEqual([true, 1.9, 7])
+	expect(new ProgressEvent('progress', { loaded: -1 }).loaded).toBe(-1)
+	expect(new ProgressEvent('progress', null)).toMatchObject({ loaded: 0, total: 0 })
+	for (const value of [NaN, Infinity, -Infinity]) {
+		expect(() => new ProgressEvent('progress', { total: value })).toThrow(TypeError)
+	}
+})
