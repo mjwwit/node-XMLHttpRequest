@@ -159,19 +159,25 @@ const handleResponse = (
 		return Promise.reject(new Error('Protocol upgrades are not supported'))
 	}
 
+	const locations = res.headersDistinct['location'] ?? []
 	if (
 		[301, 302, 303, 307, 308].includes(status) &&
-		res.headers.location !== undefined &&
+		locations.length > 0 &&
 		data.options.followRedirects !== 'none'
 	) {
 		res.resume()
-		return followRedirect(res.headers.location, status, url, data, context)
+		const [location] = locations
+		if (location === undefined || locations.length > 1) {
+			return Promise.reject(new Error('Multiple Location headers'))
+		}
+
+		return followRedirect(location, status, url, data, context)
 	}
 
 	const headers = Object.fromEntries(
-		Object.entries(res.headers)
-			.filter((entry): entry is [string, string | string[]] => entry[1] !== undefined)
-			.map(([key, value]) => [key, Array.isArray(value) ? value.join(', ') : value]),
+		Object.entries(res.headersDistinct)
+			.filter((entry): entry is [string, string[]] => entry[1] !== undefined)
+			.map(([name, values]) => [name, values.join(', ')]),
 	)
 	const head: ResponseHead = {
 		url: responseURL(url),

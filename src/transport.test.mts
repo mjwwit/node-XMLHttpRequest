@@ -380,6 +380,15 @@ describe.each([false, true])('sync=%s', (sync) => {
 		},
 	)
 
+	it('fails a redirect with more than one Location header', async () => {
+		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
+		xhr.open('GET', url + '/duplicate-location', !sync)
+
+		await failed(xhr, sync)
+
+		expect(xhr.status).toBe(0)
+	})
+
 	it('returns redirect responses unfollowed when followRedirects is none', async () => {
 		const xhr = await request(url + '/redirect', sync, undefined, { followRedirects: 'none' })
 

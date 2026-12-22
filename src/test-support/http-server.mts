@@ -86,6 +86,14 @@ const handler = (req: IncomingMessage, res: ServerResponse): void => {
 			})
 			res.end('headers')
 			return
+		case '/duplicate-location':
+			res.writeHead(302, ['Location', '/echo', 'Location', '/text'])
+			res.end()
+			return
+		case '/duplicate-headers':
+			res.writeHead(200, ['ETag', '"a"', 'ETag', '"b"', 'X-Duplicate', 'a', 'x-duplicate', 'b'])
+			res.end()
+			return
 		case '/fixed-headers':
 			res.writeHead(200, {
 				'Content-Type': 'text/plain',
