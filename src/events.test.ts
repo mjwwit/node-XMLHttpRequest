@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { fireProgressEvent, ProgressEvent, RequestEventTarget } from './events.js'
 
 it('dispatches real events with target and progress fields', () => {
@@ -40,6 +40,22 @@ it('preserves handler registration order, replacement and removal', () => {
 
 	expect(order).toEqual([3, 2])
 	expect(target.dispatchEvent(new ProgressEvent('load'))).toBe(true)
+})
+
+it('keeps object handlers like Node event targets and ignores them on dispatch', () => {
+	const target = new RequestEventTarget()
+	const handler = { handleEvent: vi.fn<() => void>() }
+	target.onload = handler as unknown as typeof target.onload
+
+	expect(target.onload).toBe(handler)
+
+	fireProgressEvent(target, 'load')
+
+	expect(handler.handleEvent).not.toHaveBeenCalled()
+
+	target.onload = 'handler' as unknown as typeof target.onload
+
+	expect(target.onload).toBeNull()
 })
 
 it('passes the event init through to Event', () => {

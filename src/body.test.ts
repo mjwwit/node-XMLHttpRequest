@@ -33,6 +33,33 @@ it('preserves BOM-like content after the initial BOM or ordinary text', () => {
 	expect(decodeText(Buffer.from('ef41', 'hex'), 'windows-1252', {}, false)).toBe('ïA')
 })
 
+it.each([
+	'replacement',
+	'ISO-2022-KR',
+	' hz-gb-2312 ',
+	'csiso2022kr',
+	'iso-2022-cn',
+	'iso-2022-cn-ext',
+])('decodes the %s label with the replacement decoder', (label) => {
+	expect(decodeText(Buffer.from('secret'), label, {})).toBe('\uFFFD')
+	expect(decodeText(Buffer.alloc(0), label, {})).toBe('')
+})
+
+it('emits a single replacement character across streamed chunks', () => {
+	const response = new ResponseData({})
+	response.mimeOverride = 'text/plain;charset=iso-2022-kr'
+
+	response.append(Buffer.from('se'))
+	expect(response.text(3)).toBe('\uFFFD')
+
+	response.append(Buffer.from('cret'))
+	expect(response.text(4)).toBe('\uFFFD')
+})
+
+it('lets a byte order mark override a replacement charset', () => {
+	expect(decodeText(Buffer.from('efbbbf41', 'hex'), 'iso-2022-kr', {})).toBe('A')
+})
+
 it('encodes FormData byte-for-byte like fetch', async () => {
 	const form = new FormData()
 	form.append('plain', 'value')
