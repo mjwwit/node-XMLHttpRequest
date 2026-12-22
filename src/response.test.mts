@@ -376,3 +376,21 @@ it('copies each body byte a bounded number of times when reading text while load
 		concat.mockRestore()
 	}
 })
+
+it('builds a Blob response from the received chunks without concatenating them first', async () => {
+	const response = new ResponseData({})
+	const concat = vi.spyOn(Buffer, 'concat')
+
+	try {
+		response.head = { url, status: 200, statusText: 'OK', headers: {} }
+		response.type = 'blob'
+		response.append(Buffer.from('Hello '))
+		response.append(Buffer.from('world!'))
+		const blob = response.value(4) as Blob
+
+		expect(concat).not.toHaveBeenCalled()
+		expect(await blob.text()).toBe('Hello world!')
+	} finally {
+		concat.mockRestore()
+	}
+})

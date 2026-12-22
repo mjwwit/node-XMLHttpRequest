@@ -6,7 +6,7 @@ import type { ResponseHead } from './transport.js'
 
 export class ResponseData {
 	head: ResponseHead | null = null
-	#chunks: Buffer[] = []
+	#chunks: Buffer<ArrayBuffer>[] = []
 	#bytes: Buffer<ArrayBuffer> | undefined
 	size = 0
 
@@ -26,7 +26,7 @@ export class ResponseData {
 		this.size = bytes.length
 	}
 
-	append(bytes: Buffer): void {
+	append(bytes: Buffer<ArrayBuffer>): void {
 		this.#chunks.push(bytes)
 		this.#bytes = undefined
 		this.size += bytes.length
@@ -203,9 +203,7 @@ export class ResponseData {
 				break
 
 			case 'blob':
-				this.#cached = new Blob([new Uint8Array(this.bytes)], {
-					type: this.mime,
-				})
+				this.#cached = new Blob(this.#chunks, { type: this.mime })
 				break
 
 			case 'json':
