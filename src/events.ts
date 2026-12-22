@@ -7,13 +7,22 @@ export class ProgressEvent<T extends EventTarget = EventTarget>
 	readonly total: number
 	declare readonly target: T | null
 
-	constructor(type: string, init: ProgressEventInit = {}) {
-		super(type)
+	constructor(type: string, init?: ProgressEventInit | null) {
+		super(type, init ?? undefined)
 
-		this.lengthComputable = init.lengthComputable ?? false
-		this.loaded = init.loaded ?? 0
-		this.total = init.total ?? 0
+		this.lengthComputable = Boolean(init?.lengthComputable)
+		this.loaded = finiteNumber(init?.loaded ?? 0, 'loaded')
+		this.total = finiteNumber(init?.total ?? 0, 'total')
 	}
+}
+
+const finiteNumber = (value: unknown, member: string): number => {
+	const number = Number(value)
+	if (!Number.isFinite(number)) {
+		throw new TypeError(`ProgressEventInit.${member} must be a finite number`)
+	}
+
+	return number
 }
 
 type Handler =
