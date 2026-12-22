@@ -69,6 +69,14 @@ describe.each([false, true])('sync=%s', (sync) => {
 		expect(xhr.getResponseHeader('content-type')).toBe('text/plain')
 		expect(xhr.responseText).toBe('Hello world!')
 	})
+
+	it('accepts options that cannot cross the sync worker boundary', async () => {
+		const origin = new URL(url + '/text') as unknown as string
+		const xhr = await request('text', sync, undefined, { origin, textDecoder: () => 'decoded' })
+
+		expect(xhr.status).toBe(200)
+		expect(xhr.responseText).toBe('decoded')
+	})
 })
 
 it('reuses a caller-supplied async keep-alive agent across repeated requests', async () => {

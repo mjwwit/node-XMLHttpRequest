@@ -9,6 +9,7 @@ const { data, timeout, control, port } = workerData as {
 	port: MessagePort
 }
 
+Atomics.add(control, 1, 1)
 const heartbeat = setInterval(() => {
 	Atomics.add(control, 1, 1)
 }, 250)

@@ -430,6 +430,9 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 		if (!this.#async && this.#options.syncPolicy === 'disabled') {
 			throw new Error('Synchronous requests are disabled for this instance.')
 		}
+		if (!this.#async && this.#options.agent && typeof this.#options.agent === 'object') {
+			throw new TypeError('Custom agents are not supported for synchronous requests')
+		}
 
 		const prepared = prepareBody(
 			['GET', 'HEAD'].includes(this.#method) ? null : body,

@@ -31,7 +31,26 @@ it('reports transport module startup failures through shared reply', () => {
 	}
 })
 
-it('detects worker exit even with unlimited request timeout', () => {
+it('fails fast when the worker script is missing', () => {
+	const { directory, run } = isolatedTransport()
+
+	try {
+		rmSync(join(directory, 'sync-worker.js'))
+
+		expect(() =>
+			run({ url: 'data:,x', method: 'GET', headers: {}, body: null, options: {} }, 0),
+		).toThrow(
+			expect.objectContaining({
+				name: 'NetworkError',
+				message: expect.stringContaining('Synchronous transport worker not found'),
+			}),
+		)
+	} finally {
+		rmSync(directory, { recursive: true, force: true })
+	}
+})
+
+it('detects a worker that exits before starting, even with unlimited request timeout', () => {
 	const { directory, run } = isolatedTransport()
 
 	try {
@@ -42,13 +61,13 @@ it('detects worker exit even with unlimited request timeout', () => {
 		).toThrow(
 			expect.objectContaining({
 				name: 'NetworkError',
-				message: 'Synchronous transport worker stopped responding',
+				message: 'Synchronous transport worker did not start',
 			}),
 		)
 	} finally {
 		rmSync(directory, { recursive: true, force: true })
 	}
-}, 40000)
+}, 15000)
 
 it('honors --use-env-proxy for async requests and in the sync transport worker', async () => {
 	const { server, url } = await startServer()
