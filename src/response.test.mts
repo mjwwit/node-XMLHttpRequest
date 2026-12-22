@@ -1,5 +1,6 @@
 import type { Worker } from 'node:worker_threads'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { ResponseData } from '../dist/response.js'
 import { XMLHttpRequest } from '../dist/xhr.js'
 import { completed, startServer } from './test-support/xhr.mjs'
 
@@ -329,3 +330,49 @@ const download = async (
 
 	expect(xhr.status).toBe(200)
 }
+
+it.each([
+	['a multi-byte character', '61e2,82ac,6263', 'a€bc'],
+	['a byte order mark', 'ef,bbbf6869', 'hi'],
+])('streams responseText while loading across %s split between chunks', async (_, hex, text) => {
+	const xhr = new XMLHttpRequest()
+	const seen: string[] = []
+	xhr.onprogress = () => seen.push(xhr.responseText)
+	xhr.open('GET', url + '/chunks?hex=' + hex)
+	const done = completed(xhr)
+
+	xhr.send()
+	await done
+
+	expect(xhr.responseText).toBe(text)
+	expect(seen.length).toBeGreaterThan(1)
+	for (const partial of seen) {
+		expect(text.startsWith(partial)).toBe(true)
+	}
+})
+
+it('copies each body byte a bounded number of times when reading text while loading', () => {
+	const response = new ResponseData({})
+	const concat = vi.spyOn(Buffer, 'concat')
+	const chunk = Buffer.alloc(1024, 'a')
+	const chunks = 1000
+
+	try {
+		response.head = { url, status: 200, statusText: 'OK', headers: {} }
+		for (let index = 0; index < chunks; index++) {
+			response.append(chunk)
+			response.text(3)
+		}
+		const text = response.text(4)
+		void response.bytes
+
+		const copied = concat.mock.results.reduce(
+			(total, result) => total + (result.value as Buffer).length,
+			0,
+		)
+		expect(text).toHaveLength(chunk.length * chunks)
+		expect(copied).toBeLessThanOrEqual(2 * chunk.length * chunks)
+	} finally {
+		concat.mockRestore()
+	}
+})

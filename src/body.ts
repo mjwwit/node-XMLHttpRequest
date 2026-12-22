@@ -114,15 +114,24 @@ export const decodeText = (
 		return options.textDecoder(bytes, encoding)
 	}
 
-	const detectedEncoding = sniffTextEncoding(bytes, encoding, final)
+	return textDecoderFor(bytes, encoding, final)?.decode(bytes, { stream: !final }) ?? ''
+}
+
+/** Picks a decoder from a byte order mark or the charset; `null` while a partial mark is still undecided. */
+export const textDecoderFor = (
+	leadingBytes: Buffer,
+	encoding: string,
+	final: boolean,
+): TextDecoder | null => {
+	const detectedEncoding = sniffTextEncoding(leadingBytes, encoding, final)
 	if (detectedEncoding === null) {
-		return ''
+		return null
 	}
 
 	try {
-		return new TextDecoder(detectedEncoding).decode(bytes, { stream: !final })
+		return new TextDecoder(detectedEncoding)
 	} catch {
-		return new TextDecoder().decode(bytes, { stream: !final })
+		return new TextDecoder()
 	}
 }
 

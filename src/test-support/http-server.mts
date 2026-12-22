@@ -34,6 +34,12 @@ const handler = (req: IncomingMessage, res: ServerResponse): void => {
 			setTimeout(() => res.write(Buffer.from([0x82, 0xac])), 60)
 			setTimeout(() => res.end('bc'), 120)
 			return
+		case '/chunks':
+			writeChunks(
+				res,
+				(url.searchParams.get('hex') ?? '').split(',').map((chunk) => Buffer.from(chunk, 'hex')),
+			)
+			return
 		case '/redirect':
 			redirect(
 				res,
@@ -167,6 +173,21 @@ const storeOrEcho = (req: IncomingMessage, res: ServerResponse, url: URL): void 
 
 const hasClientCertificate = (req: IncomingMessage): boolean => {
 	return req.socket instanceof TLSSocket && Object.keys(req.socket.getPeerCertificate()).length > 0
+}
+
+const writeChunks = (res: ServerResponse, chunks: Buffer[]): void => {
+	res.writeHead(200, { 'content-type': 'text/plain' })
+	const writeNext = (index: number): void => {
+		const chunk = chunks[index]
+		if (chunk === undefined) {
+			res.end()
+			return
+		}
+
+		res.write(chunk)
+		setTimeout(() => writeNext(index + 1), 1)
+	}
+	writeNext(0)
 }
 
 const redirect = (res: ServerResponse, status: number, location: string): void => {
