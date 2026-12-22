@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import type { Options } from './options.js'
 
-export interface SerializedDocument {
-	document: string
+export interface TextBody {
+	text: string
 	contentType: string
+	forceUTF8: boolean
 }
 
-export type Body = string | Uint8Array<ArrayBuffer> | Blob | SerializedDocument | null
+export type Body = string | Uint8Array<ArrayBuffer> | Blob | TextBody | null
 
 export interface EncodedBody {
 	content: Uint8Array<ArrayBuffer> | Blob | null
@@ -31,7 +32,11 @@ export const prepareBody = (
 	}
 
 	if (body instanceof URLSearchParams) {
-		return new Blob([body.toString()], { type: 'application/x-www-form-urlencoded;charset=UTF-8' })
+		return {
+			text: body.toString(),
+			contentType: 'application/x-www-form-urlencoded;charset=UTF-8',
+			forceUTF8: false,
+		}
 	}
 
 	if (body instanceof ArrayBuffer) {
@@ -48,11 +53,12 @@ export const prepareBody = (
 		}
 
 		return {
-			document: options.documentSerializer(body),
+			text: options.documentSerializer(body),
 			contentType:
 				body.contentType === 'text/html'
 					? 'text/html;charset=UTF-8'
 					: 'application/xml;charset=UTF-8',
+			forceUTF8: true,
 		}
 	}
 
@@ -81,9 +87,9 @@ export const encodeBody = (body: Body): EncodedBody => {
 	}
 
 	return {
-		content: new TextEncoder().encode(body.document),
+		content: new TextEncoder().encode(body.text),
 		contentType: body.contentType,
-		forceUTF8: true,
+		forceUTF8: body.forceUTF8,
 	}
 }
 
