@@ -112,6 +112,14 @@ describe.each([false, true])('sync=%s', (sync) => {
 	})
 })
 
+it('combines duplicate response headers with a comma, as fetch does', async () => {
+	const xhr = await request(url + '/duplicate-headers', false)
+
+	expect(xhr.getResponseHeader('ETag')).toBe('"a", "b"')
+	expect(xhr.getResponseHeader('X-Duplicate')).toBe('a, b')
+	expect(xhr.getAllResponseHeaders()).toContain('etag: "a", "b"\r\n')
+})
+
 it('does not expose inherited response header keys', async () => {
 	const xhr = await request(url + '/headers', false)
 
