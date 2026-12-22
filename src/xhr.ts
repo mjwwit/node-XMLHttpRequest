@@ -319,9 +319,7 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 		this.#sending = false
 
 		if (!this.#async && this.#options.syncPolicy === 'warn') {
-			console.warn(
-				"[Deprecation] Synchronous XMLHttpRequest is deprecated because of its detrimental effects to the end user's experience. For more information, see https://xhr.spec.whatwg.org/#sync-flag",
-			)
+			warnSyncDeprecatedOnce()
 		}
 		if (this.#state !== 1) {
 			this.#state = 1
@@ -647,6 +645,20 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 			this.#timer.unref()
 		}
 	}
+}
+
+let syncDeprecationWarned = false
+
+const warnSyncDeprecatedOnce = (): void => {
+	if (syncDeprecationWarned) {
+		return
+	}
+
+	syncDeprecationWarned = true
+	process.emitWarning(
+		'Synchronous XMLHttpRequest blocks the event loop and is deprecated. Use asynchronous requests, or set syncPolicy to "enabled" to silence this warning. See https://xhr.spec.whatwg.org/#sync-flag',
+		{ type: 'DeprecationWarning', code: 'XHR_SYNC' },
+	)
 }
 
 const responseTypes: readonly string[] = [

@@ -28,7 +28,7 @@ export interface Options extends Pick<
 	/** Maximum response body size in decoded bytes; larger responses fail with a network error. Defaults to `Infinity`. */
 	maxResponseSize?: number
 
-	/** Warns about, enables or disables synchronous requests. Defaults to `"warn"`. */
+	/** `"warn"` allows synchronous requests and emits one `DeprecationWarning` (code `XHR_SYNC`) per process; `"enabled"` allows them silently; `"disabled"` rejects them. Defaults to `"warn"`. */
 	syncPolicy?: 'warn' | 'enabled' | 'disabled'
 
 	/** Allows otherwise forbidden request headers. Defaults to `false`. */
