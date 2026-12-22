@@ -4,9 +4,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { Worker } from 'node:worker_threads'
+import { isMarkedAsUntransferable, Worker } from 'node:worker_threads'
 import { gzipSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { performRequest } from '../dist/transport.js'
 import { XMLHttpRequest } from '../dist/xhr.js'
 import { completed, request, startServer } from './test-support/xhr.mjs'
 
@@ -67,6 +68,19 @@ it('rejects unsolicited HTTP upgrades with unlimited synchronous timeout', async
 		await worker.terminate()
 	}
 })
+
+it.each(['/text', '/binary', '/gzip'])(
+	'returns %s response bytes in a buffer the sync worker can transfer',
+	async (path) => {
+		const result = await performRequest(
+			{ url: url + path, method: 'GET', headers: {}, body: null, options: {} },
+			new AbortController().signal,
+		)
+
+		expect(result.bytes.byteLength).toBeGreaterThan(0)
+		expect(isMarkedAsUntransferable(result.bytes.buffer)).toBe(false)
+	},
+)
 
 describe.each([false, true])('sync=%s', (sync) => {
 	it.each(['none', 'connection', 'upgrade'])(

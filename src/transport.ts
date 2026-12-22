@@ -291,8 +291,19 @@ const readResponse = (
 			chunks.push(chunk)
 			observer.chunk?.(chunk)
 		})
-		stream.on('end', () => resolve(Buffer.concat(chunks)))
+		stream.on('end', () => resolve(joinChunks(chunks, size)))
 	})
+}
+
+/** Joins into a fresh, unpooled buffer that the sync worker can transfer instead of copy. */
+const joinChunks = (chunks: Buffer[], size: number): Buffer<ArrayBuffer> => {
+	const bytes = Buffer.alloc(size)
+	let offset = 0
+	for (const chunk of chunks) {
+		offset += chunk.copy(bytes, offset)
+	}
+
+	return bytes
 }
 
 const decodedStream = (response: IncomingMessage, method: string): Readable => {
