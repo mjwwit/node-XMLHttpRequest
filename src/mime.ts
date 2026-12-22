@@ -11,7 +11,8 @@ export const parseMime = (value: string): MIMEType | null => {
 export const utf8ContentType = (value: string): string => {
 	const mime = parseMime(value)
 
-	if (!mime || !mime.params.has('charset')) {
+	const charset = mime?.params.get('charset')
+	if (!mime || charset == null || charset.toLowerCase() === 'utf-8') {
 		return value
 	}
 

@@ -8,6 +8,11 @@ it('parses quoted MIME parameters and rewrites existing charset only', () => {
 		'text/plain;charset=UTF-8;x=ok',
 	)
 	expect(utf8ContentType('text/plain')).toBe('text/plain')
+	expect(utf8ContentType('Text/Plain; Charset="utf-8"; x="a b"')).toBe(
+		'Text/Plain; Charset="utf-8"; x="a b"',
+	)
+	expect(utf8ContentType('text/plain; charset=UTF-8')).toBe('text/plain; charset=UTF-8')
+	expect(utf8ContentType('text/plain; charset=utf8')).toBe('text/plain;charset=UTF-8')
 	expect(utf8ContentType('invalid')).toBe('invalid')
 	expect(parseMime('invalid')).toBeNull()
 	expect(decodeText(Buffer.from([0xe9]), 'ISO-8859-1', {})).toBe('é')
