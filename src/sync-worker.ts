@@ -1,4 +1,4 @@
-import { workerData, type MessagePort } from 'node:worker_threads'
+import { isMarkedAsUntransferable, workerData, type MessagePort } from 'node:worker_threads'
 import type { SyncReply } from './sync.js'
 import type { RequestData } from './transport.js'
 
@@ -21,12 +21,17 @@ const finish = (reply: SyncReply): void => {
 	}
 	sent = true
 	clearInterval(heartbeat)
-	port.postMessage(reply)
+	port.postMessage(reply, transferList(reply))
 
 	Atomics.store(control, 0, 1)
 	Atomics.notify(control, 0)
 
 	port.close()
+}
+
+const transferList = (reply: SyncReply): ArrayBuffer[] => {
+	const buffer = reply.ok ? reply.result.bytes.buffer : undefined
+	return buffer && !isMarkedAsUntransferable(buffer) ? [buffer] : []
 }
 
 process.on('uncaughtException', (error) =>
