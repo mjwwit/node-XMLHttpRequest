@@ -598,32 +598,19 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 	}
 
 	#fail(type: 'error' | 'abort' | 'timeout'): void {
-		const generation = this.#generation
-
 		this.#cancel()
 		this.#sending = false
 		this.#response.reset()
 		this.#state = 4
 		this.dispatchEvent(new Event('readystatechange'))
-		if (generation !== this.#generation) {
-			return
-		}
 		if (!this.#uploadComplete) {
 			this.#uploadComplete = true
 			this.upload.emit(type)
-			if (generation !== this.#generation) {
-				return
-			}
 			this.upload.emit('loadend')
-		}
-		if (generation !== this.#generation) {
-			return
 		}
 
 		this.emit(type)
-		if (generation === this.#generation) {
-			this.emit('loadend')
-		}
+		this.emit('loadend')
 	}
 
 	#total(): number {

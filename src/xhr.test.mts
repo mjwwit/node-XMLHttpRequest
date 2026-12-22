@@ -403,6 +403,40 @@ it('abort during HEADERS_RECEIVED stops data and emits abort before loadend', as
 	expect(xhr.readyState).toBe(0)
 })
 
+it.each([
+	['abort()', 'error', ['readystatechange:4', 'error:0', 'loadend:0']],
+	['open()', 'error', ['readystatechange:4', 'readystatechange:1', 'error:1', 'loadend:1']],
+	['open()', 'abort', ['readystatechange:4', 'readystatechange:1', 'abort:1', 'loadend:1']],
+])(
+	'%s while DONE after %s still fires the terminal events',
+	async (reentrant, failure, expected) => {
+		const xhr = new XMLHttpRequest()
+		const events: string[] = []
+		xhr.open('GET', failure === 'error' ? 'http://127.0.0.1:1/' : url + '/slow')
+		for (const type of ['readystatechange', 'error', 'abort', 'load', 'loadend']) {
+			xhr.addEventListener(type, () => {
+				events.push(`${type}:${xhr.readyState}`)
+				if (type === 'readystatechange' && xhr.readyState === 4) {
+					if (reentrant === 'abort()') {
+						xhr.abort()
+					} else {
+						xhr.open('GET', url)
+					}
+				}
+			})
+		}
+		const done = completed(xhr)
+
+		xhr.send()
+		if (failure === 'abort') {
+			xhr.abort()
+		}
+		await done
+
+		expect(events).toEqual(expected)
+	},
+)
+
 it('reentrant open/send prevents stale request completion', async () => {
 	const xhr = new XMLHttpRequest()
 	let switched = false
