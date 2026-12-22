@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { Agent } from 'node:http'
 import type { Worker } from 'node:worker_threads'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { XMLHttpRequest } from '../dist/xhr.js'
 import { completed, request, startServer } from './test-support/xhr.mjs'
 
@@ -29,6 +29,11 @@ const echo = (
 		body: string
 		headers: Record<string, string>
 	}
+}
+
+const jumpingWallClock = () => {
+	let now = Date.now()
+	return vi.spyOn(Date, 'now').mockImplementation(() => (now += 3_600_000))
 }
 
 it('starts with DOM defaults and immutable constants', () => {
@@ -313,6 +318,23 @@ it('async timeout emits ordered terminal events and resets response', async () =
 
 	expect(events).toEqual(['readystatechange', 'timeout', 'loadend'])
 	expect([xhr.status, xhr.statusText, xhr.response]).toEqual([0, '', ''])
+})
+
+it.each([true, false])('measures timeout with a monotonic clock (async: %s)', async (async) => {
+	const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
+	xhr.open('GET', url + '/text', async)
+	xhr.timeout = 10000
+	const done = completed(xhr)
+	const wallClock = jumpingWallClock()
+
+	try {
+		xhr.send()
+		await done
+	} finally {
+		wallClock.mockRestore()
+	}
+
+	expect(xhr.status).toBe(200)
 })
 
 it('abort during HEADERS_RECEIVED stops data and emits abort before loadend', async () => {

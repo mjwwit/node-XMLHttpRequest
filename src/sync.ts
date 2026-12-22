@@ -64,29 +64,29 @@ const awaitReply = (
 	port: MessagePort,
 	timeout: number,
 ): Result => {
-	const startedAt = Date.now()
+	const startedAt = performance.now()
 	const deadline = timeout === 0 ? Infinity : startedAt + timeout
 	let heartbeat = 0
 	let aliveAt = startedAt
 
 	while (Atomics.load(control, 0) === 0) {
-		if (Date.now() >= deadline) {
+		if (performance.now() >= deadline) {
 			throw new DOMException('Request timed out', 'TimeoutError')
 		}
 
-		Atomics.wait(control, 0, 0, Math.min(pollInterval, Math.max(0, deadline - Date.now())))
+		Atomics.wait(control, 0, 0, Math.min(pollInterval, Math.max(0, deadline - performance.now())))
 		const current = Atomics.load(control, 1)
 
 		if (current !== heartbeat) {
 			heartbeat = current
-			aliveAt = Date.now()
+			aliveAt = performance.now()
 		}
 
-		if (heartbeat === 0 && Date.now() - startedAt > startupTimeout) {
+		if (heartbeat === 0 && performance.now() - startedAt > startupTimeout) {
 			throw new DOMException('Synchronous transport worker did not start', 'NetworkError')
 		}
 
-		if (Date.now() - aliveAt > stallTimeout) {
+		if (performance.now() - aliveAt > stallTimeout) {
 			throw new DOMException('Synchronous transport worker stopped responding', 'NetworkError')
 		}
 	}
