@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { ProgressEvent, RequestEventTarget } from './events.js'
+import { fireProgressEvent, ProgressEvent, RequestEventTarget } from './events.js'
 
 it('dispatches real events with target and progress fields', () => {
 	const target = new RequestEventTarget()
@@ -8,7 +8,7 @@ it('dispatches real events with target and progress fields', () => {
 		seen = event
 	})
 
-	target.emit('progress', 2, 4)
+	fireProgressEvent(target, 'progress', 2, 4)
 
 	expect(seen).toBeInstanceOf(Event)
 	expect(seen).toMatchObject({
@@ -29,14 +29,14 @@ it('preserves handler registration order, replacement and removal', () => {
 	target.addEventListener('load', listener)
 	target.onload = () => order.push(3)
 
-	target.emit('load')
+	fireProgressEvent(target, 'load')
 
 	expect(order).toEqual([3, 2])
 
 	target.onload = null
 	target.removeEventListener('load', listener)
 
-	target.emit('load')
+	fireProgressEvent(target, 'load')
 
 	expect(order).toEqual([3, 2])
 	expect(target.dispatchEvent(new ProgressEvent('load'))).toBe(true)
@@ -75,4 +75,8 @@ it('converts progress init members like WebIDL double and boolean', () => {
 	for (const value of [NaN, Infinity, -Infinity]) {
 		expect(() => new ProgressEvent('progress', { total: value })).toThrow(TypeError)
 	}
+})
+
+it('keeps event dispatch helpers off the public event target', () => {
+	expect('emit' in new RequestEventTarget()).toBe(false)
 })

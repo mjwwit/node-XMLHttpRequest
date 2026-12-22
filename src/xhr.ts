@@ -5,7 +5,7 @@ import { extractBody } from './body.js'
  * Documentation licensed under Apache-2.0; see licenses/TypeScript.txt.
  * Modified to describe this implementation's Node-specific APIs and behavior.
  */
-import { RequestEventTarget } from './events.js'
+import { fireProgressEvent, RequestEventTarget } from './events.js'
 import { forbiddenHeader, normalizeHeaderValue, toByteString, validateHeader } from './headers.js'
 import { parseMime } from './mime.js'
 import { normalizeOptions, type Options } from './options.js'
@@ -468,13 +468,13 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 		this.#controller = controller
 		this.#startedAt = performance.now()
 		this.#uploadComplete = extracted.content === null || !transmitsBody(this.#url)
-		this.emit('loadstart')
+		fireProgressEvent(this, 'loadstart')
 
 		if (!active()) {
 			return
 		}
 		if (!this.#uploadComplete) {
-			this.upload.emit('loadstart', 0, extracted.length)
+			fireProgressEvent(this.upload, 'loadstart', 0, extracted.length)
 		}
 		if (!active()) {
 			return
@@ -501,7 +501,7 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 				this.#state = 3
 				this.dispatchEvent(new Event('readystatechange'))
 				if (active()) {
-					this.emit('progress', this.#response.size, this.#total())
+					fireProgressEvent(this, 'progress', this.#response.size, this.#total())
 				}
 			},
 			upload: (loaded, total) => {
@@ -509,15 +509,15 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 					return
 				}
 
-				this.upload.emit('progress', loaded, total)
+				fireProgressEvent(this.upload, 'progress', loaded, total)
 				if (!active()) {
 					return
 				}
 
 				this.#uploadComplete = true
-				this.upload.emit('load', loaded, total)
+				fireProgressEvent(this.upload, 'load', loaded, total)
 				if (active()) {
-					this.upload.emit('loadend', loaded, total)
+					fireProgressEvent(this.upload, 'loadend', loaded, total)
 				}
 			},
 		}).then(
@@ -566,11 +566,11 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 
 		if (this.#async && !this.#uploadComplete) {
 			this.#uploadComplete = true
-			this.upload.emit('error')
+			fireProgressEvent(this.upload, 'error')
 			if (generation !== this.#generation || !this.#sending) {
 				return
 			}
-			this.upload.emit('loadend')
+			fireProgressEvent(this.upload, 'loadend')
 			if (generation !== this.#generation || !this.#sending) {
 				return
 			}
@@ -579,7 +579,7 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 		const loaded = result.bytes.byteLength
 		const total = this.#total()
 		if (this.#async) {
-			this.emit('progress', loaded, total)
+			fireProgressEvent(this, 'progress', loaded, total)
 		}
 		if (generation !== this.#generation || !this.#sending) {
 			return
@@ -593,9 +593,9 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 			return
 		}
 
-		this.emit('load', loaded, total)
+		fireProgressEvent(this, 'load', loaded, total)
 		if (generation === this.#generation && this.#state === 4) {
-			this.emit('loadend', loaded, total)
+			fireProgressEvent(this, 'loadend', loaded, total)
 		}
 	}
 
@@ -607,12 +607,12 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 		this.dispatchEvent(new Event('readystatechange'))
 		if (!this.#uploadComplete) {
 			this.#uploadComplete = true
-			this.upload.emit(type)
-			this.upload.emit('loadend')
+			fireProgressEvent(this.upload, type)
+			fireProgressEvent(this.upload, 'loadend')
 		}
 
-		this.emit(type)
-		this.emit('loadend')
+		fireProgressEvent(this, type)
+		fireProgressEvent(this, 'loadend')
 	}
 
 	#total(): number {
