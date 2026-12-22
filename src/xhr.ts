@@ -465,7 +465,7 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 
 		this.#controller = controller
 		this.#startedAt = performance.now()
-		this.#uploadComplete = prepared === null
+		this.#uploadComplete = prepared === null || !transmitsBody(this.#url)
 		this.emit('loadstart')
 
 		if (!active()) {
@@ -645,6 +645,10 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 			this.#timer.unref()
 		}
 	}
+}
+
+const transmitsBody = (url: string): boolean => {
+	return ['http:', 'https:'].includes(new URL(url).protocol)
 }
 
 const invalidState = (): DOMException => {
