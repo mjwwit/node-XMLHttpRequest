@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isMarkedAsUntransferable, Worker } from 'node:worker_threads'
 import { gzipSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { noBody } from '../dist/body.js'
 import { performRequest } from '../dist/transport.js'
 import { XMLHttpRequest } from '../dist/xhr.js'
 import { completed, request, startServer } from './test-support/xhr.mjs'
@@ -88,7 +89,7 @@ it.each(['/text', '/binary', '/gzip'])(
 	'returns %s response bytes in a buffer the sync worker can transfer',
 	async (path) => {
 		const result = await performRequest(
-			{ url: url + path, method: 'GET', headers: {}, body: null, options: {} },
+			{ url: url + path, method: 'GET', headers: {}, body: noBody, options: {} },
 			new AbortController().signal,
 		)
 

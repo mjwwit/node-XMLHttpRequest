@@ -547,6 +547,27 @@ it('reports upload progress before upload load/loadend', async () => {
 	expect(progress).toMatchObject({ loaded: 7, total: 7, lengthComputable: true })
 })
 
+it.each([
+	['a string', () => 'café ✓', 9],
+	['a Blob', () => new Blob(['blob']), 4],
+	['FormData', () => formWith(new Blob(['x'])), null],
+])('fires upload loadstart with the request body length for %s', async (_, body, length) => {
+	const xhr = new XMLHttpRequest()
+	let loadstart: ProgressEvent | undefined
+	xhr.upload.onloadstart = (event) => {
+		loadstart = event
+	}
+	xhr.open('POST', url + '/echo')
+	const done = completed(xhr)
+
+	xhr.send(body())
+	await done
+
+	const sent = Number(echo(xhr).headers['content-length'])
+	expect(sent).toBe(length ?? sent)
+	expect(loadstart).toMatchObject({ loaded: 0, total: sent, lengthComputable: true })
+})
+
 it('fires no upload events for a data: URL, which never transmits the body', async () => {
 	const xhr = new XMLHttpRequest()
 	const events: string[] = []

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
+import { noBody } from '../dist/body.js'
 import type { performSync as PerformSync } from './sync.js'
 import { startServer } from './test-support/xhr.mjs'
 
@@ -24,7 +25,7 @@ it('reports transport module startup failures through shared reply', () => {
 		rmSync(join(directory, 'transport.js'))
 
 		expect(() =>
-			run({ url: 'data:,x', method: 'GET', headers: {}, body: null, options: {} }, 0),
+			run({ url: 'data:,x', method: 'GET', headers: {}, body: noBody, options: {} }, 0),
 		).toThrow(expect.objectContaining({ name: 'NetworkError' }))
 	} finally {
 		rmSync(directory, { recursive: true, force: true })
@@ -38,7 +39,7 @@ it('fails fast when the worker script is missing', () => {
 		rmSync(join(directory, 'sync-worker.js'))
 
 		expect(() =>
-			run({ url: 'data:,x', method: 'GET', headers: {}, body: null, options: {} }, 0),
+			run({ url: 'data:,x', method: 'GET', headers: {}, body: noBody, options: {} }, 0),
 		).toThrow(
 			expect.objectContaining({
 				name: 'NetworkError',
@@ -57,7 +58,7 @@ it('detects a worker that exits before starting, even with unlimited request tim
 		writeFileSync(join(directory, 'sync-worker.js'), 'process.exit(2);\n')
 
 		expect(() =>
-			run({ url: 'data:,x', method: 'GET', headers: {}, body: null, options: {} }, 0),
+			run({ url: 'data:,x', method: 'GET', headers: {}, body: noBody, options: {} }, 0),
 		).toThrow(
 			expect.objectContaining({
 				name: 'NetworkError',
