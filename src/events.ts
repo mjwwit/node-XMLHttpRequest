@@ -180,7 +180,7 @@ export class RequestEventTarget<
 		type: string,
 		handler: Handler | ((this: globalThis.XMLHttpRequest, event: Event) => unknown),
 	): void {
-		if (typeof handler !== 'function') {
+		if (!isObject(handler)) {
 			const listener = this.#listeners.get(type)
 
 			if (listener) {
@@ -200,7 +200,7 @@ export class RequestEventTarget<
 		const listener: EventListener = (event) => {
 			const current = this.#handlers.get(type)
 
-			if (current) {
+			if (typeof current === 'function') {
 				Reflect.apply(current, this, [event])
 			}
 		}
@@ -218,3 +218,6 @@ const finiteNumber = (value: unknown, member: string): number => {
 
 	return number
 }
+
+const isObject = (value: unknown): value is object =>
+	(typeof value === 'object' && value !== null) || typeof value === 'function'

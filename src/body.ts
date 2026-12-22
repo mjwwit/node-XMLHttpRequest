@@ -73,21 +73,53 @@ export const decodeText = (
 	return textDecoderFor(bytes, encoding, final)?.decode(bytes, { stream: !final }) ?? ''
 }
 
+export type StreamDecoder = Pick<TextDecoder, 'decode'>
+
 /** Picks a decoder from a byte order mark or the charset; `null` while a partial mark is still undecided. */
 export const textDecoderFor = (
 	leadingBytes: Buffer,
 	encoding: string,
 	final: boolean,
-): TextDecoder | null => {
+): StreamDecoder | null => {
 	const detectedEncoding = sniffTextEncoding(leadingBytes, encoding, final)
 	if (detectedEncoding === null) {
 		return null
+	}
+
+	if (isReplacementLabel(detectedEncoding)) {
+		return new ReplacementDecoder()
 	}
 
 	try {
 		return new TextDecoder(detectedEncoding)
 	} catch {
 		return new TextDecoder()
+	}
+}
+
+const replacementLabels = new Set([
+	'csiso2022kr',
+	'hz-gb-2312',
+	'iso-2022-cn',
+	'iso-2022-cn-ext',
+	'iso-2022-kr',
+	'replacement',
+])
+
+const isReplacementLabel = (label: string): boolean =>
+	replacementLabels.has(label.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '').toLowerCase())
+
+/** The Encoding spec's replacement decoder: any input becomes a single U+FFFD. */
+class ReplacementDecoder implements StreamDecoder {
+	#emitted = false
+
+	decode(input?: AllowSharedBufferSource): string {
+		if (this.#emitted || input === undefined || input.byteLength === 0) {
+			return ''
+		}
+
+		this.#emitted = true
+		return '\uFFFD'
 	}
 }
 

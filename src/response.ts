@@ -1,6 +1,7 @@
-import { decodeText, textDecoderFor } from './body.js'
+import type { MIMEType } from 'node:util'
+import { decodeText, type StreamDecoder, textDecoderFor } from './body.js'
 import { responseHeaders } from './headers.js'
-import { parseMime } from './mime.js'
+import { extractMime, isHtmlMime, isXmlMime, parseMime } from './mime.js'
 import type { Options } from './options.js'
 import type { ResponseHead } from './transport.js'
 
@@ -37,26 +38,26 @@ export class ResponseData {
 	#cached: unknown = undefined
 	#xml: Document | null | undefined
 	#text = ''
-	#textDecoder: TextDecoder | null = null
+	#textDecoder: StreamDecoder | null = null
 	#decodedSize = 0
 	#textComplete = false
 
 	constructor(readonly options: Options) {}
 
 	get mime(): string {
-		return (
-			this.mimeOverride ||
-			parseMime(this.head?.headers['content-type'] ?? '')?.toString() ||
-			'text/xml'
-		)
+		return this.mimeOverride || this.#responseMime()?.toString() || 'text/xml'
 	}
 
 	get encoding(): string {
 		return (
 			parseMime(this.mimeOverride)?.params.get('charset') ??
-			parseMime(this.head?.headers['content-type'] ?? '')?.params.get('charset') ??
+			this.#responseMime()?.params.get('charset') ??
 			'utf-8'
 		)
+	}
+
+	#responseMime(): MIMEType | null {
+		return extractMime(this.head?.headers['content-type'] ?? '')
 	}
 
 	get headers(): Record<string, string> {
@@ -159,16 +160,17 @@ export class ResponseData {
 			return null
 		}
 
-		if (this.mime.toLowerCase().startsWith('text/html') && this.type !== 'document') {
+		const mime = parseMime(this.mime)
+		if (mime === null || !(isHtmlMime(mime) || isXmlMime(mime))) {
+			return null
+		}
+
+		if (this.type === '' && isHtmlMime(mime)) {
 			return null
 		}
 
 		if (this.#xml !== undefined) {
 			return this.#xml
-		}
-
-		if (!/(?:^|\/)(?:[^;\s]+\+)?xml(?:\s*;|$)|^text\/html(?:\s*;|$)/i.test(this.mime)) {
-			return null
 		}
 
 		try {
