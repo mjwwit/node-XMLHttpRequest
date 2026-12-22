@@ -27,6 +27,8 @@ export interface ResponseHead {
 	status: number
 	statusText: string
 	headers: Record<string, string>
+	/** Decoded body bytes to expect; 0 when unknown, including when a content coding is decoded. */
+	expectedLength: number
 }
 
 export interface Result extends ResponseHead {
@@ -116,6 +118,9 @@ const requestHTTP = (url: URL, data: EncodedRequest, context: Context): Promise<
 		for (const [name, value] of Object.entries(headers)) {
 			req.setHeader(name, value)
 		}
+		if (!req.hasHeader('accept-encoding')) {
+			req.setHeader('accept-encoding', acceptedEncodings(url, headers))
+		}
 
 		req.on('error', reject)
 		req.on('upgrade', (_res, socket) => {
@@ -140,6 +145,14 @@ const requestHTTP = (url: URL, data: EncodedRequest, context: Context): Promise<
 			}
 		})
 	})
+}
+
+const acceptedEncodings = (url: URL, headers: Record<string, string>): string => {
+	if (headers['range'] !== undefined) {
+		return 'identity'
+	}
+
+	return url.protocol === 'https:' ? 'gzip, deflate, br, zstd' : 'gzip, deflate'
 }
 
 const contentSize = (content: Uint8Array | Blob): number => {
@@ -179,16 +192,17 @@ const handleResponse = (
 			.filter((entry): entry is [string, string[]] => entry[1] !== undefined)
 			.map(([name, values]) => [name, values.join(', ')]),
 	)
+	const stream = decodedStream(res, data.method)
 	const head: ResponseHead = {
 		url: responseURL(url),
 		status,
 		statusText: res.statusMessage ?? '',
 		headers,
+		expectedLength: stream === res ? Number(headers['content-length']) || 0 : 0,
 	}
 
 	context.observer.headers?.(head)
 
-	const stream = decodedStream(res, data.method)
 	const limit = data.options.maxResponseSize ?? Infinity
 
 	return readResponse(stream, res, limit, context.observer).then((bytes) => ({ ...head, bytes }))
@@ -370,6 +384,7 @@ const readResource = async (url: URL, data: EncodedRequest, context: Context): P
 		status: 200,
 		statusText: 'OK',
 		headers: contentType ? { 'content-type': contentType } : {},
+		expectedLength: 0,
 	}
 
 	context.observer.headers?.(head)
