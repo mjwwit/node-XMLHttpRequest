@@ -1,4 +1,5 @@
 import type { RequestOptions } from 'node:https'
+import { nullPrototypeObject } from './null-prototype.js'
 
 /**
  * Node-specific XHR options. TLS fields use Node's HTTPS request option types.
@@ -6,10 +7,7 @@ import type { RequestOptions } from 'node:https'
  * Parser, serializer and decoder hooks run on the calling thread, including for synchronous requests.
  */
 
-export interface Options extends Pick<
-	RequestOptions,
-	'agent' | 'pfx' | 'key' | 'passphrase' | 'cert' | 'ca' | 'ciphers' | 'rejectUnauthorized'
-> {
+export interface Options extends Pick<RequestOptions, TLSOptionKey | 'agent'> {
 	/** Unrefs request sockets and timeout timers so they do not keep the process alive. Defaults to `false`. */
 	autoUnref?: boolean
 
@@ -47,15 +45,23 @@ export interface Options extends Pick<
 	textDecoder?: ((buffer: Buffer, encoding: string) => string) | null
 }
 
-export const normalizeOptions = (options: Options): Options => {
-	const result: Options = Object.assign(Object.create(null) as Options, {
-		rejectUnauthorized: true,
-		allowFileSystemResources: false,
-		followRedirects: 'all' as const,
-		maxRedirects: 20,
-		maxResponseSize: Infinity,
-		syncPolicy: 'warn' as const,
-	})
+/** Options after `normalizeOptions`: every option with a default is present and valid. */
+export type NormalizedOptions = Options & Required<Pick<Options, keyof typeof defaults>>
+
+export const tlsOptionKeys = [
+	'pfx',
+	'key',
+	'passphrase',
+	'cert',
+	'ca',
+	'ciphers',
+	'rejectUnauthorized',
+] as const satisfies readonly (keyof RequestOptions)[]
+
+export type TLSOptionKey = (typeof tlsOptionKeys)[number]
+
+export const normalizeOptions = (options: Options): NormalizedOptions => {
+	const result = nullPrototypeObject<NormalizedOptions>(defaults)
 	for (const key of optionKeys) {
 		if (Object.hasOwn(options, key)) {
 			Object.defineProperty(result, key, {
@@ -67,34 +73,51 @@ export const normalizeOptions = (options: Options): Options => {
 		}
 	}
 
-	if (!['warn', 'enabled', 'disabled'].includes(result.syncPolicy ?? '')) {
-		result.syncPolicy = 'warn'
+	result.rejectUnauthorized ??= defaults.rejectUnauthorized
+	result.allowFileSystemResources ??= defaults.allowFileSystemResources
+
+	if (!syncPolicies.includes(result.syncPolicy)) {
+		result.syncPolicy = defaults.syncPolicy
 	}
 
-	if (!['all', 'no-downgrade', 'none'].includes(result.followRedirects ?? '')) {
-		result.followRedirects = 'all'
+	if (!redirectPolicies.includes(result.followRedirects)) {
+		result.followRedirects = defaults.followRedirects
 	}
 
 	if (!isNonNegativeSafeInteger(result.maxRedirects)) {
-		result.maxRedirects = 20
+		result.maxRedirects = defaults.maxRedirects
 	}
 
 	if (!isNonNegativeNumber(result.maxResponseSize)) {
-		result.maxResponseSize = Infinity
+		result.maxResponseSize = defaults.maxResponseSize
 	}
 
 	return result
 }
 
+const defaults = {
+	rejectUnauthorized: true,
+	allowFileSystemResources: false,
+	followRedirects: 'all',
+	maxRedirects: 20,
+	maxResponseSize: Infinity,
+	syncPolicy: 'warn',
+} as const satisfies Options
+
+const syncPolicies: readonly unknown[] = [
+	'warn',
+	'enabled',
+	'disabled',
+] satisfies Options['syncPolicy'][]
+const redirectPolicies: readonly unknown[] = [
+	'all',
+	'no-downgrade',
+	'none',
+] satisfies Options['followRedirects'][]
+
 const optionKeys = [
+	...tlsOptionKeys,
 	'agent',
-	'pfx',
-	'key',
-	'passphrase',
-	'cert',
-	'ca',
-	'ciphers',
-	'rejectUnauthorized',
 	'autoUnref',
 	'allowFileSystemResources',
 	'followRedirects',

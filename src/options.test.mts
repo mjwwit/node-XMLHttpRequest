@@ -104,18 +104,18 @@ it('reuses a caller-supplied async keep-alive agent across repeated requests', a
 
 it('supports repeated async requests across short server keep-alive timeouts', async () => {
 	const keepAliveTimeout = 50
-	const server = createServer({ keepAliveTimeout }, (_req, res) => res.end('hello\n'))
+	const keepAliveServer = createServer({ keepAliveTimeout }, (_req, res) => res.end('hello\n'))
 	const agent = new Agent({ keepAlive: true, keepAliveMsecs: 2000 })
 	const xhr = new XMLHttpRequest({ agent })
 
 	try {
-		server.listen(0, '127.0.0.1')
-		await once(server, 'listening')
-		const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+		keepAliveServer.listen(0, '127.0.0.1')
+		await once(keepAliveServer, 'listening')
+		const serverURL = `http://127.0.0.1:${(keepAliveServer.address() as AddressInfo).port}`
 
 		for (let index = 0; index < 22; index++) {
 			await setTimeout(keepAliveTimeout)
-			xhr.open('GET', url)
+			xhr.open('GET', serverURL)
 
 			await send(xhr, false)
 
@@ -124,7 +124,7 @@ it('supports repeated async requests across short server keep-alive timeouts', a
 		}
 	} finally {
 		agent.destroy()
-		await new Promise<void>((resolve) => server.close(() => resolve()))
+		await new Promise<void>((resolve) => keepAliveServer.close(() => resolve()))
 	}
 })
 

@@ -31,58 +31,44 @@ export const fireProgressEvent = (
 	target.dispatchEvent(new ProgressEvent(type, { loaded, total, lengthComputable: total > 0 }))
 }
 
-type Handler =
-	| ((this: globalThis.XMLHttpRequest, event: globalThis.ProgressEvent) => unknown)
-	| null
+interface TypedEventTarget<EventMap, This> extends EventTarget {
+	addEventListener<Type extends keyof EventMap>(
+		type: Type,
+		listener: ((this: This, event: EventMap[Type]) => unknown) | null,
+		options?: boolean | AddEventListenerOptions,
+	): void
+	addEventListener(
+		type: string,
+		listener: EventListenerOrEventListenerObject | null,
+		options?: boolean | AddEventListenerOptions,
+	): void
+	removeEventListener<Type extends keyof EventMap>(
+		type: Type,
+		listener: ((this: This, event: EventMap[Type]) => unknown) | null,
+		options?: boolean | EventListenerOptions,
+	): void
+	removeEventListener(
+		type: string,
+		listener: EventListenerOrEventListenerObject | null,
+		options?: boolean | EventListenerOptions,
+	): void
+}
+
+/** `EventTarget` with listener overloads typed by an event map, like TypeScript's DOM event targets. */
+const TypedEventTarget = EventTarget as new <EventMap, This>() => TypedEventTarget<EventMap, This>
 
 /**
  * **`XMLHttpRequestEventTarget`** describes the event handlers shared by an XHR client and its upload target.
  *
+ * `This` is the listener's `this` type: the XHR client or its upload target. Handler properties use `XMLHttpRequest`, as in TypeScript's DOM types.
+ *
  * [MDN Reference](https://developer.mozilla.org/docs/Web/API/XMLHttpRequestEventTarget)
  */
 export class RequestEventTarget<
-	Map extends { [Key in keyof Map]: Event } = XMLHttpRequestEventTargetEventMap,
-> extends EventTarget {
-	override addEventListener<Key extends keyof Map>(
-		type: Key,
-		listener: ((this: globalThis.XMLHttpRequest, event: Map[Key]) => unknown) | null,
-		options?: boolean | AddEventListenerOptions,
-	): void
-	override addEventListener(
-		type: string,
-		listener: EventListenerOrEventListenerObject | null,
-		options?: boolean | AddEventListenerOptions,
-	): void
-	override addEventListener(
-		type: string,
-		listener: unknown,
-		options?: boolean | AddEventListenerOptions,
-	): void {
-		super.addEventListener(type, listener as EventListenerOrEventListenerObject | null, options)
-	}
-
-	override removeEventListener<Key extends keyof Map>(
-		type: Key,
-		listener: ((this: globalThis.XMLHttpRequest, event: Map[Key]) => unknown) | null,
-		options?: boolean | EventListenerOptions,
-	): void
-	override removeEventListener(
-		type: string,
-		listener: EventListenerOrEventListenerObject | null,
-		options?: boolean | EventListenerOptions,
-	): void
-	override removeEventListener(
-		type: string,
-		listener: unknown,
-		options?: boolean | EventListenerOptions,
-	): void {
-		super.removeEventListener(type, listener as EventListenerOrEventListenerObject | null, options)
-	}
-
-	#handlers = new Map<
-		string,
-		Handler | ((this: globalThis.XMLHttpRequest, event: Event) => unknown)
-	>()
+	EventMap extends XMLHttpRequestEventTargetEventMap = XMLHttpRequestEventTargetEventMap,
+	This = globalThis.XMLHttpRequestEventTarget,
+> extends TypedEventTarget<EventMap, This> {
+	#handlers = new Map<string, EventHandler<Event>>()
 	#listeners = new Map<string, EventListener>()
 
 	/**
@@ -90,11 +76,11 @@ export class RequestEventTarget<
 	 *
 	 * [MDN Reference](https://developer.mozilla.org/docs/Web/API/XMLHttpRequestEventTarget/abort_event)
 	 */
-	get onabort(): Handler {
-		return this.getHandler('abort') as Handler
+	get onabort(): ProgressEventHandler {
+		return this.getHandler('abort')
 	}
 
-	set onabort(handler: Handler) {
+	set onabort(handler: ProgressEventHandler) {
 		this.setHandler('abort', handler)
 	}
 
@@ -103,11 +89,11 @@ export class RequestEventTarget<
 	 *
 	 * [MDN Reference](https://developer.mozilla.org/docs/Web/API/XMLHttpRequestEventTarget/error_event)
 	 */
-	get onerror(): Handler {
-		return this.getHandler('error') as Handler
+	get onerror(): ProgressEventHandler {
+		return this.getHandler('error')
 	}
 
-	set onerror(handler: Handler) {
+	set onerror(handler: ProgressEventHandler) {
 		this.setHandler('error', handler)
 	}
 
@@ -116,11 +102,11 @@ export class RequestEventTarget<
 	 *
 	 * [MDN Reference](https://developer.mozilla.org/docs/Web/API/XMLHttpRequestEventTarget/load_event)
 	 */
-	get onload(): Handler {
-		return this.getHandler('load') as Handler
+	get onload(): ProgressEventHandler {
+		return this.getHandler('load')
 	}
 
-	set onload(handler: Handler) {
+	set onload(handler: ProgressEventHandler) {
 		this.setHandler('load', handler)
 	}
 
@@ -129,11 +115,11 @@ export class RequestEventTarget<
 	 *
 	 * [MDN Reference](https://developer.mozilla.org/docs/Web/API/XMLHttpRequestEventTarget/loadend_event)
 	 */
-	get onloadend(): Handler {
-		return this.getHandler('loadend') as Handler
+	get onloadend(): ProgressEventHandler {
+		return this.getHandler('loadend')
 	}
 
-	set onloadend(handler: Handler) {
+	set onloadend(handler: ProgressEventHandler) {
 		this.setHandler('loadend', handler)
 	}
 
@@ -142,11 +128,11 @@ export class RequestEventTarget<
 	 *
 	 * [MDN Reference](https://developer.mozilla.org/docs/Web/API/XMLHttpRequestEventTarget/loadstart_event)
 	 */
-	get onloadstart(): Handler {
-		return this.getHandler('loadstart') as Handler
+	get onloadstart(): ProgressEventHandler {
+		return this.getHandler('loadstart')
 	}
 
-	set onloadstart(handler: Handler) {
+	set onloadstart(handler: ProgressEventHandler) {
 		this.setHandler('loadstart', handler)
 	}
 
@@ -155,11 +141,11 @@ export class RequestEventTarget<
 	 *
 	 * [MDN Reference](https://developer.mozilla.org/docs/Web/API/XMLHttpRequestEventTarget/progress_event)
 	 */
-	get onprogress(): Handler {
-		return this.getHandler('progress') as Handler
+	get onprogress(): ProgressEventHandler {
+		return this.getHandler('progress')
 	}
 
-	set onprogress(handler: Handler) {
+	set onprogress(handler: ProgressEventHandler) {
 		this.setHandler('progress', handler)
 	}
 
@@ -168,37 +154,31 @@ export class RequestEventTarget<
 	 *
 	 * [MDN Reference](https://developer.mozilla.org/docs/Web/API/XMLHttpRequestEventTarget/timeout_event)
 	 */
-	get ontimeout(): Handler {
-		return this.getHandler('timeout') as Handler
+	get ontimeout(): ProgressEventHandler {
+		return this.getHandler('timeout')
 	}
 
-	set ontimeout(handler: Handler) {
+	set ontimeout(handler: ProgressEventHandler) {
 		this.setHandler('timeout', handler)
 	}
 
-	protected getHandler(
-		type: string,
-	): Handler | ((this: globalThis.XMLHttpRequest, event: Event) => unknown) | null {
+	/** Handler properties keep whatever was assigned; event dispatch calls it only if it is a function. */
+	protected getHandler<Type extends keyof HandlerEvents>(
+		type: Type,
+	): EventHandler<HandlerEvents[Type]> {
 		return this.#handlers.get(type) ?? null
 	}
 
-	protected setHandler(
-		type: string,
-		handler: Handler | ((this: globalThis.XMLHttpRequest, event: Event) => unknown),
+	protected setHandler<Type extends keyof HandlerEvents>(
+		type: Type,
+		handler: EventHandler<HandlerEvents[Type]>,
 	): void {
 		if (!isObject(handler)) {
-			const listener = this.#listeners.get(type)
-
-			if (listener) {
-				this.removeEventListener(type, listener)
-			}
-
-			this.#listeners.delete(type)
-			this.#handlers.delete(type)
+			this.#removeHandler(type)
 			return
 		}
 
-		this.#handlers.set(type, handler)
+		this.#handlers.set(type, handler as EventHandler<Event>)
 		if (this.#listeners.has(type)) {
 			return
 		}
@@ -214,6 +194,35 @@ export class RequestEventTarget<
 		this.#listeners.set(type, listener)
 		this.addEventListener(type, listener)
 	}
+
+	#removeHandler(type: string): void {
+		const listener = this.#listeners.get(type)
+
+		if (listener) {
+			this.removeEventListener(type, listener)
+		}
+
+		this.#listeners.delete(type)
+		this.#handlers.delete(type)
+	}
+}
+
+export type EventHandler<E extends Event> =
+	| ((this: globalThis.XMLHttpRequest, event: E) => unknown)
+	| null
+
+type ProgressEventHandler = EventHandler<globalThis.ProgressEvent>
+
+/** Event types of the handler properties, as TypeScript's DOM declarations type them. */
+interface HandlerEvents {
+	abort: globalThis.ProgressEvent
+	error: globalThis.ProgressEvent
+	load: globalThis.ProgressEvent
+	loadend: globalThis.ProgressEvent
+	loadstart: globalThis.ProgressEvent
+	progress: globalThis.ProgressEvent
+	timeout: globalThis.ProgressEvent
+	readystatechange: Event
 }
 
 const finiteNumber = (value: unknown, member: string): number => {

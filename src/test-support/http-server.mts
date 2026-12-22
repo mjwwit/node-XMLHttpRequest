@@ -329,7 +329,7 @@ const mismatched = createSecureServer(
 
 await Promise.all(
 	[server, second, secure, mismatched, rawServer].map(
-		(server) => new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve)),
+		(listener) => new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve)),
 	),
 )
 

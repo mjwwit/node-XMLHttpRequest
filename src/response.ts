@@ -1,19 +1,76 @@
 import type { MIMEType } from 'node:util'
-import { decodeText, type StreamDecoder, textDecoderFor } from './body.js'
 import { responseHeaders } from './headers.js'
 import { extractMime, isHtmlMime, isXmlMime, parseMime } from './mime.js'
+import { nullPrototypeObject } from './null-prototype.js'
 import type { Options } from './options.js'
+import { invalidState, ReadyState } from './ready-state.js'
+import { decodeText, type StreamDecoder, textDecoderFor } from './text.js'
 import type { ResponseHead } from './transport.js'
 
+/** A response's head and body bytes, and the views of them that `responseType` selects. */
 export class ResponseData {
-	head: ResponseHead | null = null
+	type: XMLHttpRequestResponseType = ''
+	readonly #options: Options
+	#head: ResponseHead | null = null
+	#headers: Record<string, string> = nullPrototypeObject()
+	#responseMime: MIMEType | null = null
+	#mimeOverride: MIMEType | null = null
 	#chunks: Buffer<ArrayBuffer>[] = []
 	#bytes: Buffer<ArrayBuffer> | undefined
-	size = 0
+	#size = 0
+	#cached: unknown = undefined
+	#xml: Document | null | undefined
+	#text = ''
+	#textDecoder: StreamDecoder | null = null
+	#decodedSize = 0
+	#textComplete = false
+
+	constructor(options: Options) {
+		this.#options = options
+	}
+
+	get head(): ResponseHead | null {
+		return this.#head
+	}
+
+	set head(head: ResponseHead | null) {
+		this.#head = head
+		this.#headers = responseHeaders(head?.headers ?? {})
+		this.#responseMime = extractMime(head?.headers['content-type'] ?? '')
+	}
+
+	/** Response headers without `Set-Cookie` and `Set-Cookie2`. */
+	get headers(): Record<string, string> {
+		return this.#headers
+	}
+
+	get mimeOverride(): string {
+		return this.#mimeOverride?.toString() ?? ''
+	}
+
+	set mimeOverride(mime: string) {
+		this.#mimeOverride = parseMime(mime)
+	}
+
+	get mime(): string {
+		return (this.#mimeOverride ?? this.#responseMime)?.toString() ?? 'text/xml'
+	}
+
+	get encoding(): string {
+		return (
+			this.#mimeOverride?.params.get('charset') ??
+			this.#responseMime?.params.get('charset') ??
+			'utf-8'
+		)
+	}
+
+	get size(): number {
+		return this.#size
+	}
 
 	get bytes(): Buffer<ArrayBuffer> {
 		if (this.#bytes === undefined) {
-			this.#bytes = Buffer.concat(this.#chunks, this.size)
+			this.#bytes = Buffer.concat(this.#chunks, this.#size)
 			this.#chunks = [this.#bytes]
 		}
 
@@ -24,80 +81,119 @@ export class ResponseData {
 		this.#resetText()
 		this.#bytes = bytes
 		this.#chunks = [bytes]
-		this.size = bytes.length
+		this.#size = bytes.length
 	}
 
 	append(bytes: Buffer<ArrayBuffer>): void {
 		this.#chunks.push(bytes)
 		this.#bytes = undefined
-		this.size += bytes.length
-	}
-
-	mimeOverride = ''
-	type: XMLHttpRequestResponseType = ''
-	#cached: unknown = undefined
-	#xml: Document | null | undefined
-	#text = ''
-	#textDecoder: StreamDecoder | null = null
-	#decodedSize = 0
-	#textComplete = false
-
-	constructor(readonly options: Options) {}
-
-	get mime(): string {
-		return this.mimeOverride || this.#responseMime()?.toString() || 'text/xml'
-	}
-
-	get encoding(): string {
-		return (
-			parseMime(this.mimeOverride)?.params.get('charset') ??
-			this.#responseMime()?.params.get('charset') ??
-			'utf-8'
-		)
-	}
-
-	#responseMime(): MIMEType | null {
-		return extractMime(this.head?.headers['content-type'] ?? '')
-	}
-
-	get headers(): Record<string, string> {
-		return responseHeaders(this.head?.headers ?? {})
+		this.#size += bytes.length
 	}
 
 	reset(): void {
 		this.head = null
 		this.#chunks = []
 		this.#bytes = undefined
-		this.size = 0
+		this.#size = 0
 		this.#cached = undefined
 		this.#xml = undefined
 		this.#resetText()
 	}
 
-	#resetText(): void {
-		this.#text = ''
-		this.#textDecoder = null
-		this.#decodedSize = 0
-		this.#textComplete = false
-	}
-
-	text(state: number): string {
-		if (this.type !== '' && this.type !== 'text') {
-			throw new DOMException(
-				'responseText is only available for text responses',
-				'InvalidStateError',
-			)
+	value(state: ReadyState): unknown {
+		if (this.type === '' || this.type === 'text') {
+			return this.text(state)
 		}
 
-		if (state < 3) {
+		if (state !== ReadyState.DONE || this.#head === null) {
+			return null
+		}
+
+		if (this.#cached === undefined) {
+			this.#cached = this.#typedValue()
+		}
+
+		return this.#cached
+	}
+
+	text(state: ReadyState): string {
+		if (this.type !== '' && this.type !== 'text') {
+			throw invalidState('responseText is only available for text responses')
+		}
+
+		if (state < ReadyState.LOADING) {
 			return ''
 		}
 
-		if (typeof this.options.textDecoder === 'function') {
-			return decodeText(this.bytes, this.encoding, this.options, state === 4)
+		if (typeof this.#options.textDecoder === 'function') {
+			return decodeText(this.bytes, this.encoding, this.#options, state === ReadyState.DONE)
 		}
 
-		return this.#decodeNewText(state === 4)
+		return this.#decodeNewText(state === ReadyState.DONE)
+	}
+
+	xml(state: ReadyState): Document | null {
+		if (this.type !== '' && this.type !== 'document') {
+			throw invalidState('responseXML is only available for document responses')
+		}
+
+		if (state !== ReadyState.DONE || this.#head === null || !this.#parsesAsDocument()) {
+			return null
+		}
+
+		if (this.#xml === undefined) {
+			this.#xml = this.#parseDocument()
+		}
+
+		return this.#xml
+	}
+
+	#typedValue(): unknown {
+		switch (this.type) {
+			case 'arraybuffer':
+				return this.#arrayBuffer()
+			case 'blob':
+				return new Blob(this.#chunks, { type: this.mime })
+			case 'json':
+				return this.#json()
+			case 'document':
+				return this.xml(ReadyState.DONE)
+			default:
+				return null
+		}
+	}
+
+	#arrayBuffer(): ArrayBuffer {
+		const { bytes } = this
+		return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+			? bytes.buffer
+			: new Uint8Array(bytes).buffer
+	}
+
+	#json(): unknown {
+		try {
+			return JSON.parse(new TextDecoder().decode(this.bytes))
+		} catch {
+			return null
+		}
+	}
+
+	/** XML MIME types always parse; HTML only for `responseType = "document"`. */
+	#parsesAsDocument(): boolean {
+		const mime = parseMime(this.mime)
+		if (mime === null) {
+			return false
+		}
+
+		return isXmlMime(mime) || (this.type === 'document' && isHtmlMime(mime))
+	}
+
+	#parseDocument(): Document | null {
+		try {
+			return this.#options.xmlParser?.(decodeText(this.bytes, this.encoding, this.#options)) ?? null
+		} catch {
+			return null
+		}
 	}
 
 	#decodeNewText(final: boolean): string {
@@ -113,7 +209,7 @@ export class ResponseData {
 		for (const chunk of this.#chunksFrom(this.#decodedSize)) {
 			this.#text += this.#textDecoder.decode(chunk, { stream: true })
 		}
-		this.#decodedSize = this.size
+		this.#decodedSize = this.#size
 
 		if (final) {
 			this.#text += this.#textDecoder.decode()
@@ -148,79 +244,10 @@ export class ResponseData {
 		}
 	}
 
-	xml(state: number): Document | null {
-		if (this.type !== '' && this.type !== 'document') {
-			throw new DOMException(
-				'responseXML is only available for document responses',
-				'InvalidStateError',
-			)
-		}
-
-		if (state !== 4 || this.head === null) {
-			return null
-		}
-
-		const mime = parseMime(this.mime)
-		if (mime === null || !(isHtmlMime(mime) || isXmlMime(mime))) {
-			return null
-		}
-
-		if (this.type === '' && isHtmlMime(mime)) {
-			return null
-		}
-
-		if (this.#xml !== undefined) {
-			return this.#xml
-		}
-
-		try {
-			this.#xml =
-				this.options.xmlParser?.(decodeText(this.bytes, this.encoding, this.options)) ?? null
-		} catch {
-			this.#xml = null
-		}
-
-		return this.#xml
-	}
-
-	value(state: number): unknown {
-		if (this.type === '' || this.type === 'text') {
-			return this.text(state)
-		}
-
-		if (state !== 4 || this.head === null) {
-			return null
-		}
-
-		if (this.#cached !== undefined) {
-			return this.#cached
-		}
-
-		switch (this.type) {
-			case 'arraybuffer':
-				this.#cached =
-					this.bytes.byteOffset === 0 && this.bytes.byteLength === this.bytes.buffer.byteLength
-						? this.bytes.buffer
-						: new Uint8Array(this.bytes).buffer
-				break
-
-			case 'blob':
-				this.#cached = new Blob(this.#chunks, { type: this.mime })
-				break
-
-			case 'json':
-				try {
-					this.#cached = JSON.parse(new TextDecoder().decode(this.bytes)) as unknown
-				} catch {
-					this.#cached = null
-				}
-				break
-
-			case 'document':
-				this.#cached = this.xml(state)
-				break
-		}
-
-		return this.#cached
+	#resetText(): void {
+		this.#text = ''
+		this.#textDecoder = null
+		this.#decodedSize = 0
+		this.#textComplete = false
 	}
 }
