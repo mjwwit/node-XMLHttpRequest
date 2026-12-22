@@ -277,7 +277,7 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 	open(
 		method: string,
 		url: string | URL,
-		async = true,
+		async?: boolean,
 		username?: string | null,
 		password?: string | null,
 	): void {
