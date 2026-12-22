@@ -70,13 +70,13 @@ Without a parser, `responseXML`/document responses return `null`. Sending a Docu
 
 ## Development
 
-Use Node 24+ and pnpm 12 (exact version pinned in `package.json`).
+Use Node 24+ (`.node-version` names the version CI checks with) and pnpm 12 (exact version pinned in `package.json`). `pnpm-workspace.yaml` makes pnpm refuse dependency versions younger than seven days, dependency build scripts, peer dependency mismatches, packages whose publish trust level dropped and dependencies from Git or tarball URLs.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm lint
 pnpm format:check
-pnpm test
+pnpm test:coverage
 pnpm typecheck
 pnpm test:package
 ```
@@ -98,7 +98,14 @@ Pass a URL as the first argument to try another endpoint, for example `node exam
 
 `src/xhr.ts` owns the API and state transitions. Separate modules own events, headers, body conversion, response decoding, options, HTTP/resource transport and the synchronous worker bridge. Colocated Vitest tests include the coverage migrated from all 25 original compatibility test files. Security regressions (credential stripping on redirects, TLS verification, header injection) live in `src/security.test.mts`. The 400 MB transfer regression and its five-second download gate run alone after all other tests, in `src/performance.test.mts`. Shared HTTP/TLS fixtures live in `src/test-support` and are excluded from production builds. Selected Web Platform Tests are adapted with provenance and license in [src/wpt.test.md](src/wpt.test.md). This is not a claim of complete WPT conformance.
 
-CI runs runtime tests on Linux, macOS and Windows with Node 24 and 26; static checks and packed-package checks run once on Linux.
+CI runs `pnpm check` on Linux, and the tests plus packed-package checks on Linux, macOS and Windows with Node 24 and 26. CodeQL, OSV-Scanner and zizmor scan the code, the lockfile and the workflows. Dependabot proposes weekly grouped npm and GitHub Actions updates after a seven-day cooldown; actions are pinned by commit SHA.
+
+### Releasing
+
+1. Bump `version` in `package.json`, commit and push to `master`.
+2. Publish a GitHub release with tag `v<version>` (mark pre-releases as such to publish under the `next` dist-tag).
+3. The release workflow checks the tag against `package.json`, runs `pnpm check` and stages the version on npm with provenance through trusted publishing (OIDC); no npm token is stored.
+4. Approve the staged version with two-factor authentication on npmjs.com or with `npm stage approve <stage-id>` (`npm stage list xmlhttprequest-ssl` shows the ID). Only then does it go live.
 
 ## Migrating from 4.x
 

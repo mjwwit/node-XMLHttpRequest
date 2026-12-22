@@ -1,0 +1,5 @@
+minimumReleaseAge: 10080
+strictDepBuilds: true
+strictPeerDependencies: true
+trustPolicy: no-downgrade
+blockExoticSubdeps: true
