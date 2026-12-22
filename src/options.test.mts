@@ -1,7 +1,9 @@
+import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { Agent, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { setTimeout } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
 import type { Worker } from 'node:worker_threads'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { XMLHttpRequest } from '../dist/xhr.js'
@@ -19,35 +21,22 @@ afterAll(async () => {
 	await server.terminate()
 })
 
-it.each([undefined, 'warn', 'enabled'] as const)(
-	'sync policy %s controls warnings',
-	(syncPolicy) => {
-		const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+it.each([
+	['', 1],
+	['warn', 1],
+	['enabled', 0],
+])('sync policy "%s" emits %i deprecation warning for three sync requests', (syncPolicy, count) => {
+	const script = fileURLToPath(new URL('./test-support/sync-warnings.mts', import.meta.url))
 
-		try {
-			const xhr = new XMLHttpRequest(syncPolicy === undefined ? {} : { syncPolicy })
-			xhr.open('GET', 'data:,Hello World', false)
+	const output = execFileSync(process.execPath, [script, syncPolicy], { encoding: 'utf8' })
 
-			xhr.send()
-
-			expect(xhr.responseText).toBe('Hello World')
-			expect(warning.mock.calls).toEqual(
-				syncPolicy === 'enabled'
-					? []
-					: [
-							[
-								"[Deprecation] Synchronous XMLHttpRequest is deprecated because of its detrimental effects to the end user's experience. For more information, see https://xhr.spec.whatwg.org/#sync-flag",
-							],
-						],
-			)
-		} finally {
-			warning.mockRestore()
-		}
-	},
-)
+	expect(JSON.parse(output)).toEqual(
+		Array.from({ length: count }, () => ({ name: 'DeprecationWarning', code: 'XHR_SYNC' })),
+	)
+})
 
 it('disabled sync policy rejects send without warnings', () => {
-	const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	const warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
 
 	try {
 		const xhr = new XMLHttpRequest({ syncPolicy: 'disabled' })
