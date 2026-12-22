@@ -79,6 +79,24 @@ it('starts with DOM defaults and immutable constants', () => {
 	expect(Reflect.set(xhr, 'DONE', 12)).toBe(false)
 })
 
+it.each([
+	[undefined, false],
+	[null, false],
+	[0, false],
+	['', false],
+	[1, true],
+	['false', true],
+])('open() with async %j is asynchronous: %s', async (asyncArgument, isAsync) => {
+	const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
+	xhr.open('GET', 'data:,x', asyncArgument as unknown as boolean)
+	const done = completed(xhr)
+
+	xhr.send()
+
+	expect(xhr.readyState === 4).toBe(!isAsync)
+	await done
+})
+
 it('ignores unknown responseType values, even when the state forbids changes', async () => {
 	const xhr = new XMLHttpRequest()
 	xhr.responseType = 'json'
