@@ -30,7 +30,7 @@ export interface Result extends ResponseHead {
 
 export interface Observer {
 	headers?: (head: ResponseHead) => void
-	chunk?: (bytes: Buffer) => void
+	chunk?: (bytes: Buffer<ArrayBuffer>) => void
 	upload?: (loaded: number, total: number) => void
 }
 
@@ -275,11 +275,11 @@ const readResponse = (
 	observer: Observer,
 ): Promise<Buffer<ArrayBuffer>> => {
 	return new Promise((resolve, reject) => {
-		const chunks: Buffer[] = []
+		const chunks: Buffer<ArrayBuffer>[] = []
 		let size = 0
 		response.on('error', reject)
 		stream.on('error', reject)
-		stream.on('data', (chunk: Buffer) => {
+		stream.on('data', (chunk: Buffer<ArrayBuffer>) => {
 			size += chunk.byteLength
 			if (size > limit) {
 				stream.destroy()
