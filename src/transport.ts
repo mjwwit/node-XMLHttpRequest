@@ -5,7 +5,7 @@ import { request as httpsRequest } from 'node:https'
 import { pipeline, type Readable, type Transform } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib'
-import { encodeBody, type Body } from './body.js'
+import { encodeBody, type Body, type EncodedBody } from './body.js'
 import { utf8ContentType } from './mime.js'
 import type { Options } from './options.js'
 
@@ -35,7 +35,7 @@ export interface Observer {
 }
 
 interface EncodedRequest extends Omit<RequestData, 'body'> {
-	body: Uint8Array<ArrayBuffer> | null
+	body: EncodedBody['content']
 }
 
 interface Context {
@@ -49,8 +49,7 @@ export const performRequest = async (
 	signal: AbortSignal,
 	observer: Observer = {},
 ): Promise<Result> => {
-	const encoded = await encodeBody(data.body)
-	signal.throwIfAborted()
+	const encoded = encodeBody(data.body)
 
 	const headers = Object.assign(
 		Object.create(null) as Record<string, string>,
@@ -65,13 +64,13 @@ export const performRequest = async (
 		headers['content-type'] = utf8ContentType(headers['content-type'])
 	}
 
-	if (encoded.bytes !== null) {
-		headers['content-length'] = String(encoded.bytes.byteLength)
+	if (encoded.content !== null) {
+		headers['content-length'] = String(contentSize(encoded.content))
 	} else if (['POST', 'PUT'].includes(data.method)) {
 		headers['content-length'] = '0'
 	}
 
-	return requestURL({ ...data, headers, body: encoded.bytes }, { signal, observer, redirects: 0 })
+	return requestURL({ ...data, headers, body: encoded.content }, { signal, observer, redirects: 0 })
 }
 
 /** Selects the options the transport reads, so callers can pass them to a worker. */
@@ -124,16 +123,22 @@ const requestHTTP = (url: URL, data: EncodedRequest, context: Context): Promise<
 			}
 		})
 
-		if (body !== null) {
-			req.write(body)
+		if (body === null) {
+			req.end()
+			return
 		}
 
-		req.end(() => {
-			if (body !== null && !signal.aborted) {
-				observer.upload?.(body.byteLength, body.byteLength)
+		pipeline(body instanceof Blob ? body.stream() : [body], req, (error) => {
+			if (!error && !signal.aborted) {
+				const size = contentSize(body)
+				observer.upload?.(size, size)
 			}
 		})
 	})
+}
+
+const contentSize = (content: Uint8Array | Blob): number => {
+	return content instanceof Blob ? content.size : content.byteLength
 }
 
 const handleResponse = (
