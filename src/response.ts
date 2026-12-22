@@ -1,4 +1,4 @@
-import { decodeText } from './body.js'
+import { decodeText, textDecoderFor } from './body.js'
 import { responseHeaders } from './headers.js'
 import { parseMime } from './mime.js'
 import type { Options } from './options.js'
@@ -11,12 +11,18 @@ export class ResponseData {
 	size = 0
 
 	get bytes(): Buffer<ArrayBuffer> {
-		return (this.#bytes ??= Buffer.concat(this.#chunks, this.size))
+		if (this.#bytes === undefined) {
+			this.#bytes = Buffer.concat(this.#chunks, this.size)
+			this.#chunks = [this.#bytes]
+		}
+
+		return this.#bytes
 	}
 
 	set bytes(bytes: Buffer<ArrayBuffer>) {
+		this.#resetText()
 		this.#bytes = bytes
-		this.#chunks = []
+		this.#chunks = [bytes]
 		this.size = bytes.length
 	}
 
@@ -30,6 +36,10 @@ export class ResponseData {
 	type: XMLHttpRequestResponseType = ''
 	#cached: unknown = undefined
 	#xml: Document | null | undefined
+	#text = ''
+	#textDecoder: TextDecoder | null = null
+	#decodedSize = 0
+	#textComplete = false
 
 	constructor(readonly options: Options) {}
 
@@ -60,6 +70,14 @@ export class ResponseData {
 		this.size = 0
 		this.#cached = undefined
 		this.#xml = undefined
+		this.#resetText()
+	}
+
+	#resetText(): void {
+		this.#text = ''
+		this.#textDecoder = null
+		this.#decodedSize = 0
+		this.#textComplete = false
 	}
 
 	text(state: number): string {
@@ -70,7 +88,63 @@ export class ResponseData {
 			)
 		}
 
-		return state < 3 ? '' : decodeText(this.bytes, this.encoding, this.options, state === 4)
+		if (state < 3) {
+			return ''
+		}
+
+		if (typeof this.options.textDecoder === 'function') {
+			return decodeText(this.bytes, this.encoding, this.options, state === 4)
+		}
+
+		return this.#decodeNewText(state === 4)
+	}
+
+	#decodeNewText(final: boolean): string {
+		if (this.#textComplete) {
+			return this.#text
+		}
+
+		this.#textDecoder ??= textDecoderFor(this.#leadingBytes(), this.encoding, final)
+		if (this.#textDecoder === null) {
+			return ''
+		}
+
+		for (const chunk of this.#chunksFrom(this.#decodedSize)) {
+			this.#text += this.#textDecoder.decode(chunk, { stream: true })
+		}
+		this.#decodedSize = this.size
+
+		if (final) {
+			this.#text += this.#textDecoder.decode()
+			this.#textComplete = true
+		}
+
+		return this.#text
+	}
+
+	#leadingBytes(): Buffer {
+		const leading: Buffer[] = []
+		let length = 0
+		for (const chunk of this.#chunks) {
+			if (length >= 3) {
+				break
+			}
+			leading.push(chunk.subarray(0, 3 - length))
+			length += leading.at(-1)?.length ?? 0
+		}
+
+		return Buffer.concat(leading)
+	}
+
+	*#chunksFrom(offset: number): Generator<Buffer> {
+		let start = 0
+		for (const chunk of this.#chunks) {
+			const end = start + chunk.length
+			if (end > offset) {
+				yield chunk.subarray(Math.max(0, offset - start))
+			}
+			start = end
+		}
 	}
 
 	xml(state: number): Document | null {
