@@ -152,6 +152,27 @@ it('validates methods, URLs, states and headers', () => {
 	expect(xhr.getRequestHeader('X-TEST')).toBe('first, second')
 })
 
+it('strips leading and trailing HTTP whitespace from header values', () => {
+	const xhr = new XMLHttpRequest()
+	xhr.open('GET', url)
+
+	xhr.setRequestHeader('X-Test', '\r\n\t value \t\r\n')
+
+	expect(xhr.getRequestHeader('x-test')).toBe('value')
+	expect(() => xhr.setRequestHeader('X-Test', 'a\r\nb')).toThrow(
+		expect.objectContaining({ name: 'SyntaxError' }),
+	)
+})
+
+it.each([
+	['name', 'X-Tëst✓', 'x'],
+	['value', 'X-Test', 'caf\u00e9 ✓'],
+])('rejects a header %s above U+00FF with TypeError before checking state', (_, name, value) => {
+	const xhr = new XMLHttpRequest()
+
+	expect(() => xhr.setRequestHeader(name, value)).toThrow(TypeError)
+})
+
 it.each(['TRACK', 'TRACE', 'CONNECT'])('rejects forbidden method %s', (method) => {
 	const xhr = new XMLHttpRequest()
 
