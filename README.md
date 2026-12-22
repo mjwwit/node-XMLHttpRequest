@@ -1,6 +1,23 @@
 # xmlhttprequest-ssl
 
-A dependency-free XMLHttpRequest implementation for Node.js 24+, written in strict TypeScript. Supports HTTP, HTTPS, file and data URLs, asynchronous and synchronous requests, and CommonJS and ESM from one shared implementation.
+[![npm](https://img.shields.io/npm/v/xmlhttprequest-ssl)](https://www.npmjs.com/package/xmlhttprequest-ssl)
+[![Test](https://github.com/mjwwit/node-XMLHttpRequest/actions/workflows/test.yml/badge.svg?branch=master)](https://github.com/mjwwit/node-XMLHttpRequest/actions/workflows/test.yml)
+[![Node](https://img.shields.io/node/v/xmlhttprequest-ssl)](package.json)
+[![License](https://img.shields.io/npm/l/xmlhttprequest-ssl)](LICENSE)
+
+A dependency-free [XMLHttpRequest](https://xhr.spec.whatwg.org/) for Node.js, written in strict TypeScript. It supports HTTP, HTTPS, `data:` and (opt-in) `file:` URLs, asynchronous and synchronous requests, and both CommonJS and ESM from one implementation.
+
+Use it to run code written against the browser XHR API in Node. For new code, prefer Node's built-in [`fetch`](https://nodejs.org/api/globals.html#fetch).
+
+## Install
+
+```sh
+npm install xmlhttprequest-ssl
+```
+
+Requires Node.js 24 or later.
+
+## Usage
 
 ```ts
 import { XMLHttpRequest } from 'xmlhttprequest-ssl'
@@ -12,22 +29,67 @@ xhr.onerror = () => console.error('Network error')
 xhr.send()
 ```
 
-Both existing CommonJS forms remain supported:
+With `async`/`await`:
+
+```ts
+import { XMLHttpRequest } from 'xmlhttprequest-ssl'
+
+const get = (url: string): Promise<XMLHttpRequest> =>
+	new Promise((resolve, reject) => {
+		const xhr = new XMLHttpRequest()
+		xhr.open('GET', url)
+		xhr.onload = () => resolve(xhr)
+		xhr.onerror = () => reject(new Error(`Request to ${url} failed`))
+		xhr.ontimeout = () => reject(new Error(`Request to ${url} timed out`))
+		xhr.timeout = 10_000
+		xhr.send()
+	})
+
+const { status, responseText } = await get('https://example.com')
+```
+
+The default export, the named `XMLHttpRequest` export and both CommonJS forms are the same constructor:
 
 ```js
 const XMLHttpRequest = require('xmlhttprequest-ssl')
-const { XMLHttpRequest: NamedXMLHttpRequest } = require('xmlhttprequest-ssl')
+const { XMLHttpRequest: Same } = require('xmlhttprequest-ssl')
 ```
 
-Default and named ESM exports and both CommonJS forms use the same constructor. The CommonJS entry point is `dist/index.js`. Published JavaScript requires no TypeScript loader. Declarations use TypeScript's DOM interfaces; TypeScript consumers should include `DOM` and `DOM.Iterable` in `compilerOptions.lib` and install `@types/node` for Node-specific options.
+### TypeScript
+
+Types are included. They are built on TypeScript's DOM declarations, so the instance is assignable to the global `XMLHttpRequest` type. Add the DOM libraries and Node's types to your `tsconfig.json`:
+
+```json
+{
+	"compilerOptions": {
+		"lib": ["ES2023", "DOM", "DOM.Iterable"],
+		"types": ["node"]
+	}
+}
+```
+
+The constructor options type is exported as `Options` in ESM and as `XMLHttpRequest.Options` in CommonJS.
 
 ## API
 
-The public API has the DOM XMLHttpRequest shape: ready-state constants, `open`, `send`, `abort`, header accessors, `overrideMimeType`, `timeout`, `withCredentials`, `upload`, event listeners and event handler properties. Response types are `""`, `text`, `json`, `arraybuffer`, `blob` and `document`. Events are real `Event`/progress-event objects with `target`, `loaded`, `total` and `lengthComputable` where applicable.
+The instance follows the [XMLHttpRequest Standard](https://xhr.spec.whatwg.org/):
 
-Request bodies include strings, `URLSearchParams`, `ArrayBuffer`, array-buffer views (including Buffer), Blob, FormData and caller-serialized Document objects. GET and HEAD ignore bodies. Redirects follow HTTP method/body rules and remove sensitive headers and client certificates when crossing origins. A custom `agent` serves one scheme, so a redirect between HTTP and HTTPS fails rather than bypassing it. Like `fetch`, requests send `Accept-Encoding: gzip, deflate` (adding `br, zstd` over HTTPS), and responses encoded with gzip, deflate, Brotli or Zstandard are decoded. Response cookie headers are hidden.
+- State: [`readyState`](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/readyState) and the `UNSENT`, `OPENED`, `HEADERS_RECEIVED`, `LOADING` and `DONE` constants.
+- Request: [`open()`](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/open), [`setRequestHeader()`](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/setRequestHeader), [`timeout`](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/timeout), [`withCredentials`](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/withCredentials), [`upload`](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/upload), [`send()`](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/send) and [`abort()`](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/abort).
+- Response: [`responseURL`](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/responseURL), [`status`](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/status), [`statusText`](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/statusText), [`getResponseHeader()`](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/getResponseHeader), [`getAllResponseHeaders()`](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/getAllResponseHeaders), [`overrideMimeType()`](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/overrideMimeType), [`responseType`](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/responseType), [`response`](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/response), [`responseText`](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/responseText) and [`responseXML`](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/responseXML).
+- Response types: `""`, `"text"`, `"json"`, `"arraybuffer"`, `"blob"` and `"document"`.
+- Events: `readystatechange`, `loadstart`, `progress`, `abort`, `error`, `timeout`, `load` and `loadend`, through `addEventListener()` or `on…` handler properties. Upload events fire on `upload` when its listeners are registered before `send()`. Events are real `Event` and [`ProgressEvent`](https://developer.mozilla.org/docs/Web/API/ProgressEvent) objects.
+- Request bodies: strings, `URLSearchParams`, `ArrayBuffer`, typed arrays and `DataView` (including `Buffer`), `Blob`, `FormData` and, with the `documentSerializer` option, `Document`. GET and HEAD ignore the body.
+- Node extension: `getRequestHeader(name)` returns a request header. It is deprecated.
 
-This is a server-side API: CORS is not enforced, there is no automatic cookie jar, and `withCredentials` validates and stores its value without adding browser credential storage. `origin` is a URL base, not a browser security boundary. HTML/XML DOM parsing and Document serialization require caller-supplied hooks.
+### HTTP behavior
+
+- Requests send `Accept: */*` and `User-Agent: node-XMLHttpRequest` unless you set them. Body types get the standard default `Content-Type`, such as `text/plain;charset=UTF-8` for strings.
+- Like `fetch`, requests send `Accept-Encoding: gzip, deflate` (plus `br, zstd` over HTTPS), and gzip, deflate, Brotli and Zstandard responses are decoded.
+- Redirects follow the Fetch method and body rules: 303, and 301/302 after POST, become GET. Cross-origin redirects drop `Authorization`, `Proxy-Authorization`, `Cookie`, URL credentials and client certificates. Redirects only go to `http:` and `https:` URLs.
+- `Set-Cookie` response headers are hidden, as in browsers.
+- This is a server-side client: CORS is not enforced, there is no cookie jar, and `withCredentials` is validated and stored but has no effect.
+- Requests use Node's global HTTP(S) agent by default, which keeps connections alive.
 
 ## Synchronous requests
 
@@ -39,88 +101,77 @@ xhr.send()
 console.log(xhr.responseText)
 ```
 
-A Node worker executes the same transport as asynchronous requests. The caller sleeps using `Atomics.wait`; a message port carries the result and shared memory wakes the caller. No temporary files, generated JavaScript or busy-spinning are used.
+A worker thread runs the request with the same transport as asynchronous requests, and the calling thread sleeps with `Atomics.wait` until it answers. No temporary files, child processes or busy loops are involved.
 
-Synchronous calls block the calling event loop. A server on that same event loop cannot answer the request. Use another process or worker for local servers. `timeout = 0` imposes no network deadline; positive values throw `TimeoutError` when exceeded. Worker heartbeat monitoring separately fails with `NetworkError` after 30 seconds without worker activity, including startup failure. This is infrastructure failure detection, not a default request timeout.
+- **Blocking:** a synchronous request blocks the calling event loop, so a server on that same event loop can never answer it. Run local test servers in another process or worker.
+- **Policy:** `syncPolicy: "warn"` (the default) allows synchronous requests and emits one `DeprecationWarning` (code `XHR_SYNC`) per process. `"enabled"` allows them silently. `"disabled"` makes synchronous `send()` throw a `NetworkError`.
+- **Errors:** failures throw a `NetworkError` or `TimeoutError` `DOMException` and fire no `error`, `timeout` or `loadend` events.
+- **Timeouts:** `timeout = 0` sets no deadline. Separately, the request fails with a `NetworkError` if the worker does not start within 5 seconds or stops responding for 30 seconds.
+- **Worker rules:** Node applies the XHR rules for workers on every thread, so synchronous requests support `timeout` and all response types.
+- **Limits:** a custom `agent` instance cannot cross the worker boundary, so synchronous requests with one throw. Parser, decoder and serializer hooks run on the calling thread.
 
-Node uses worker-style XHR rules, including on its main thread: synchronous timeout and binary/JSON responses are supported. `document` responses are an explicit Node extension using the parser hook. Network failures throw `NetworkError`; synchronous failures emit no error/timeout events. Custom Agent instances are rejected for synchronous requests because they cannot cross the worker boundary. Parser, decoder and serializer hooks execute on the calling thread.
+## Options
 
-## Node options
+Pass Node-specific options to the constructor: `new XMLHttpRequest(options)`.
 
-Pass options to the constructor. Options are also available as the ESM `Options` type and, in CommonJS TypeScript, as `XMLHttpRequest.Options`.
+| Option                                              | Default       | Behavior                                                                                         |
+| --------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------ |
+| `pfx`, `key`, `passphrase`, `cert`, `ca`, `ciphers` | unset         | Node [TLS options](https://nodejs.org/api/https.html#httpsrequestoptions-callback)               |
+| `rejectUnauthorized`                                | `true`        | Verify TLS certificates                                                                          |
+| `agent`                                             | global agent  | Node HTTP(S) `Agent`; custom instances work for asynchronous requests only                       |
+| `autoUnref`                                         | `false`       | Unref request sockets and timers so they don't keep the process alive                            |
+| `allowFileSystemResources`                          | `false`       | Allow GET requests to read regular files through `file:` URLs                                    |
+| `followRedirects`                                   | `"all"`       | `"all"`, `"no-downgrade"` (refuse HTTPS to HTTP redirects) or `"none"` (return the 3xx response) |
+| `maxRedirects`                                      | `20`          | Maximum number of redirects to follow                                                            |
+| `maxResponseSize`                                   | `Infinity`    | Maximum decoded response size in bytes; larger responses fail with a network error               |
+| `origin`                                            | unset         | Base URL for relative request URLs                                                               |
+| `syncPolicy`                                        | `"warn"`      | `"warn"`, `"enabled"` or `"disabled"`; see [Synchronous requests](#synchronous-requests)         |
+| `disableHeaderCheck`                                | `false`       | Allow headers that browsers forbid, such as `Host` and `Cookie`                                  |
+| `xmlParser`                                         | unset         | `(text: string) => Document \| null`; parses XML and HTML responses                              |
+| `documentSerializer`                                | unset         | `(document: Document) => string`; required for `send(document)`                                  |
+| `textDecoder`                                       | `TextDecoder` | `(buffer: Buffer, encoding: string) => string`; decodes response text                            |
 
-| Option                                              | Default       | Behavior                                                                                                        |
-| --------------------------------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------- |
-| `pfx`, `key`, `passphrase`, `cert`, `ca`, `ciphers` | unset         | Node HTTPS/TLS request options                                                                                  |
-| `rejectUnauthorized`                                | `true`        | Verify TLS certificates                                                                                         |
-| `agent`                                             | global agent  | Node HTTP/HTTPS Agent; custom instances async only                                                              |
-| `autoUnref`                                         | `false`       | Unref request sockets and timeout timers                                                                        |
-| `allowFileSystemResources`                          | `false`       | Allow `file:` reads of regular local files; GET only                                                            |
-| `followRedirects`                                   | `"all"`       | `"all"`, `"no-downgrade"` (refuse HTTPS to HTTP) or `"none"`                                                    |
-| `maxRedirects`                                      | `20`          | Maximum followed redirects                                                                                      |
-| `maxResponseSize`                                   | `Infinity`    | Maximum decoded response bytes; larger responses fail                                                           |
-| `origin`                                            | unset         | Base URL for relative URLs                                                                                      |
-| `syncPolicy`                                        | `"warn"`      | `"warn"` (one `XHR_SYNC` DeprecationWarning), `"enabled"` or `"disabled"` (sync `send()` throws `NetworkError`) |
-| `disableHeaderCheck`                                | `false`       | Allow otherwise forbidden request headers                                                                       |
-| `xmlParser`                                         | unset         | `(text: string) => Document \| null`; parse XML/HTML responses                                                  |
-| `documentSerializer`                                | unset         | `(document: Document) => string`; required for `send(Document)`                                                 |
-| `textDecoder`                                       | `TextDecoder` | `(buffer: Buffer, encoding: string) => string`                                                                  |
+Node has no DOM, so `responseXML` and `"document"` responses are `null` without `xmlParser`, and sending a `Document` without `documentSerializer` throws a `TypeError`. HTML is only parsed for `responseType = "document"`.
 
-Without a parser, `responseXML`/document responses return `null`. Sending a Document without a serializer throws `TypeError`. Deprecated `getRequestHeader(name)` remains available as a Node extension.
+## Security
 
-## Development
+Read this before passing URLs you don't control to this library.
 
-Use Node 24+ (`.node-version` names the version CI checks with) and pnpm 12 (exact version pinned in `package.json`). `pnpm-workspace.yaml` makes pnpm refuse dependency versions younger than seven days, dependency build scripts, peer dependency mismatches, packages whose publish trust level dropped and dependencies from Git or tarball URLs.
+- **No SSRF protection.** Any `http:` or `https:` host is allowed, including `localhost`, private networks and cloud metadata addresses, and redirects can lead there. Validate URLs yourself. Use `followRedirects: "none"` to check each redirect target before following it.
+- **Resource limits.** Responses are unlimited by default. Set `maxResponseSize` and `timeout` for untrusted servers.
+- **Local files.** `file:` URLs are off by default. `allowFileSystemResources: true` lets any `file:` URL read any regular file the process can read; only enable it for trusted URLs.
+- **TLS.** Certificates are verified by default. `rejectUnauthorized: false` disables verification and exposes requests to interception.
+- **Headers.** `disableHeaderCheck: true` lets callers set headers that browsers forbid, such as `Host`, `Cookie` or `Content-Length`. CR, LF and NUL are always rejected, so header injection is not possible either way.
+- **Credentials.** Credentials and client certificates are dropped on cross-origin redirects. HTTPS to HTTP redirects are followed by default, like Node's other HTTP clients; use `followRedirects: "no-downgrade"` to refuse them.
 
-```sh
-pnpm install --frozen-lockfile
-pnpm lint
-pnpm format:check
-pnpm test:coverage
-pnpm typecheck
-pnpm test:package
-```
+Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
-`pnpm test` builds `dist` before running Vitest, and again before each rerun in watch mode. Tests run the built CommonJS output, because the synchronous transport worker needs compiled JavaScript; they import it through the package's private `#lib/*` alias, which typechecks against `src`. `pnpm typecheck` needs a build because the example and the package export checks resolve the published types. `pnpm test:coverage` reports V8 coverage of the built code, mapped back to `src`, and enforces the thresholds in `vitest.config.mts`.
+## Differences from the standard
 
-Run the TypeScript example directly with Node after building the package:
+Deviations from the XMLHttpRequest Standard:
 
-```sh
-pnpm build
-node example/demo.mts
-```
+- Progress events fire for every received chunk, not every 50 ms.
+- Calling `abort()` or `open()` in a `readystatechange` listener at `DONE` after a successful response suppresses `load` and `loadend`, like Chromium. The standard still fires them.
+- `data:` and `file:` requests with a body fire no upload events, like Chromium. The standard fires `upload.loadstart` only.
+- Progress for a compressed response reports `total` 0 and `lengthComputable` false, like Chromium. The standard reports the compressed `Content-Length`, which the decoded `loaded` can exceed.
+- Header values with control characters other than tab throw a `SyntaxError`, because Node's HTTP client rejects them. The standard only forbids NUL, CR and LF.
+- Responses with `\v` or `\f` in a header value, or with duplicate `Content-Length` headers, are network errors, because Node's HTTP parser rejects them.
+- Object event handlers (`xhr.onload = { handleEvent }`) are stored but not called, like Node's own `EventTarget`.
 
-Pass a URL as the first argument to try another endpoint, for example `node example/demo.mts 'data:,Hello%20World'`.
+Node-specific behavior:
 
-`pnpm format` applies Oxfmt formatting. Oxlint includes type-aware rules. TypeScript 7 checks production code, the example, colocated tests, DOM assignability and both package export styles. `pnpm check` runs all gates.
+- `file:` URLs are off by default; see [Options](#options).
+- A custom `agent` serves one scheme, so a redirect between HTTP and HTTPS fails rather than bypassing it.
+- Synchronous requests run in a worker thread and support `timeout`; see [Synchronous requests](#synchronous-requests).
 
-`pnpm test:package` runs `scripts/package.mts` directly with Node. It uses `pnpm pack` (including the `prepack` build), lints the tarball with publint and checks its type resolution with Are the Types Wrong. Then it runs and typechecks the fixtures from `scripts/fixtures/package` against the extracted package in a temporary consumer directory, with both `NodeNext` and `Bundler` module resolution, and asserts that internal paths such as `dist/xhr.js` are not importable., and that it ships no source maps. `pnpm build` emits no source maps; the test setup builds with `--sourceMap` for coverage.
+## Upgrading from 4.x
 
-`src/xhr.ts` owns the API and state transitions. Separate modules own events, headers, body conversion, response decoding, options, HTTP/resource transport and the synchronous worker bridge. Colocated Vitest tests include the coverage migrated from all 25 original compatibility test files. Security regressions (credential stripping on redirects, TLS verification, header injection) live in `src/security.test.mts`. The 400 MB transfer regression and its five-second download gate run alone after all other tests, in `src/performance.test.mts`. Shared HTTP/TLS fixtures live in `src/test-support` and are excluded from production builds. Selected Web Platform Tests are adapted with provenance and license in [src/wpt.test.md](src/wpt.test.md). This is not a claim of complete WPT conformance.
+Version 5 is a TypeScript rewrite that follows the standard more closely. See [MIGRATION.md](MIGRATION.md) for the breaking changes and [CHANGELOG.md](CHANGELOG.md) for what's new.
 
-CI runs `pnpm check` on Linux, and the tests plus packed-package checks on Linux, macOS and Windows with Node 24 and 26. CodeQL, OSV-Scanner and zizmor scan the code, the lockfile and the workflows. Dependabot proposes weekly grouped npm and GitHub Actions updates after a seven-day cooldown; actions are pinned by commit SHA.
+## Contributing
 
-### Releasing
-
-1. Bump `version` in `package.json`, commit and push to `master`.
-2. Publish a GitHub release with tag `v<version>` (mark pre-releases as such to publish under the `next` dist-tag).
-3. The release workflow checks the tag against `package.json`, runs `pnpm check` and stages the version on npm with provenance through trusted publishing (OIDC); no npm token is stored.
-4. Approve the staged version with two-factor authentication on npmjs.com or with `npm stage approve <stage-id>` (`npm stage list xmlhttprequest-ssl` shows the ID). Only then does it go live.
-
-## Migrating from 4.x
-
-This is a major release. Node versions below 24 are no longer supported. Standards behavior takes precedence over historical quirks:
-
-- The `lib/XMLHttpRequest` deep import has been removed. Import from `xmlhttprequest-ssl` instead.
-- Network errors expose status `0` and empty `statusText`. Synchronous errors throw DOMException and do not dispatch failure events.
-- Forbidden `setRequestHeader` calls return `undefined` and ignore the header. Response headers are sorted and each line ends in CRLF.
-- `responseText` throws `InvalidStateError` for non-text response types. `open()` preserves `responseType`; reset it explicitly when reusing an instance for text responses.
-- Invalid/unknown text encodings fall back to UTF-8. Data URLs follow standard parsing: `;base64` must be the final metadata token.
-- Event dispatch is synchronous when the algorithm fires the event; duplicate listeners are deduplicated. State/event callbacks may reopen or abort requests without allowing stale results to overwrite the new request.
-- Custom synchronous agents now fail explicitly instead of being silently ignored.
-
-Compatibility coverage now lives beside the source modules, with assertions updated for these intentional spec changes. File URL tests generate temporary fixtures and use `pathToFileURL` for Windows support; text and binary resources exercise both synchronous and asynchronous requests.
+See [CONTRIBUTING.md](CONTRIBUTING.md). This project follows a [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
-MIT. A TypeScript rewrite of [node-XMLHttpRequest](https://github.com/driverdan/node-XMLHttpRequest), originally developed by driverdan, with SSL support from [rase-](https://github.com/rase-/node-XMLHttpRequest). Earlier compatibility tests informed the current test suite. Adapted Web Platform Tests retain their separate BSD 3-Clause notice.
+MIT. A TypeScript rewrite of [node-XMLHttpRequest](https://github.com/driverdan/node-XMLHttpRequest), originally developed by driverdan, with SSL support from [rase-](https://github.com/rase-/node-XMLHttpRequest). Documentation adapted from TypeScript's DOM declarations and the adapted Web Platform Tests keep their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

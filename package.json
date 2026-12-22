@@ -25,7 +25,8 @@
 		"LICENSE",
 		"README.md",
 		"THIRD_PARTY_NOTICES.md",
-		"licenses/TypeScript.txt"
+		"licenses/TypeScript.txt",
+		"licenses/TypeScript-DOM-NOTICE.txt"
 	],
 	"type": "commonjs",
 	"sideEffects": false,
