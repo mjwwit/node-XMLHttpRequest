@@ -430,7 +430,7 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 			throw invalidState()
 		}
 		if (!this.#async && this.#options.syncPolicy === 'disabled') {
-			throw new Error('Synchronous requests are disabled for this instance.')
+			throw new DOMException('Synchronous requests are disabled by syncPolicy', 'NetworkError')
 		}
 		if (!this.#async && this.#options.agent && typeof this.#options.agent === 'object') {
 			throw new TypeError('Custom agents are not supported for synchronous requests')

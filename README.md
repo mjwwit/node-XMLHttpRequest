@@ -49,22 +49,22 @@ Node uses worker-style XHR rules, including on its main thread: synchronous time
 
 Pass options to the constructor. Options are also available as the ESM `Options` type.
 
-| Option                                              | Default       | Behavior                                                        |
-| --------------------------------------------------- | ------------- | --------------------------------------------------------------- |
-| `pfx`, `key`, `passphrase`, `cert`, `ca`, `ciphers` | unset         | Node HTTPS/TLS request options                                  |
-| `rejectUnauthorized`                                | `true`        | Verify TLS certificates                                         |
-| `agent`                                             | global agent  | Node HTTP/HTTPS Agent; custom instances async only              |
-| `autoUnref`                                         | `false`       | Unref request sockets and timeout timers                        |
-| `allowFileSystemResources`                          | `false`       | Allow `file:` reads of regular local files; GET only            |
-| `followRedirects`                                   | `"all"`       | `"all"`, `"no-downgrade"` (refuse HTTPS to HTTP) or `"none"`    |
-| `maxRedirects`                                      | `20`          | Maximum followed redirects                                      |
-| `maxResponseSize`                                   | `Infinity`    | Maximum decoded response bytes; larger responses fail           |
-| `origin`                                            | unset         | Base URL for relative URLs                                      |
-| `syncPolicy`                                        | `"warn"`      | `"warn"`, `"enabled"` or `"disabled"`                           |
-| `disableHeaderCheck`                                | `false`       | Allow otherwise forbidden request headers                       |
-| `xmlParser`                                         | unset         | `(text: string) => Document \| null`; parse XML/HTML responses  |
-| `documentSerializer`                                | unset         | `(document: Document) => string`; required for `send(Document)` |
-| `textDecoder`                                       | `TextDecoder` | `(buffer: Buffer, encoding: string) => string`                  |
+| Option                                              | Default       | Behavior                                                                    |
+| --------------------------------------------------- | ------------- | --------------------------------------------------------------------------- |
+| `pfx`, `key`, `passphrase`, `cert`, `ca`, `ciphers` | unset         | Node HTTPS/TLS request options                                              |
+| `rejectUnauthorized`                                | `true`        | Verify TLS certificates                                                     |
+| `agent`                                             | global agent  | Node HTTP/HTTPS Agent; custom instances async only                          |
+| `autoUnref`                                         | `false`       | Unref request sockets and timeout timers                                    |
+| `allowFileSystemResources`                          | `false`       | Allow `file:` reads of regular local files; GET only                        |
+| `followRedirects`                                   | `"all"`       | `"all"`, `"no-downgrade"` (refuse HTTPS to HTTP) or `"none"`                |
+| `maxRedirects`                                      | `20`          | Maximum followed redirects                                                  |
+| `maxResponseSize`                                   | `Infinity`    | Maximum decoded response bytes; larger responses fail                       |
+| `origin`                                            | unset         | Base URL for relative URLs                                                  |
+| `syncPolicy`                                        | `"warn"`      | `"warn"`, `"enabled"` or `"disabled"` (sync `send()` throws `NetworkError`) |
+| `disableHeaderCheck`                                | `false`       | Allow otherwise forbidden request headers                                   |
+| `xmlParser`                                         | unset         | `(text: string) => Document \| null`; parse XML/HTML responses              |
+| `documentSerializer`                                | unset         | `(document: Document) => string`; required for `send(Document)`             |
+| `textDecoder`                                       | `TextDecoder` | `(buffer: Buffer, encoding: string) => string`                              |
 
 Without a parser, `responseXML`/document responses return `null`. Sending a Document without a serializer throws `TypeError`. Deprecated `getRequestHeader(name)` remains available as a Node extension.
 

@@ -53,7 +53,13 @@ it('disabled sync policy rejects send without warnings', () => {
 		const xhr = new XMLHttpRequest({ syncPolicy: 'disabled' })
 		xhr.open('GET', 'data:,disabled', false)
 
-		expect(() => xhr.send()).toThrow('Synchronous requests are disabled for this instance.')
+		expect(() => xhr.send()).toThrow(
+			expect.objectContaining({
+				name: 'NetworkError',
+				message: 'Synchronous requests are disabled by syncPolicy',
+			}),
+		)
+		expect(xhr.readyState).toBe(1)
 		expect(warning).not.toHaveBeenCalled()
 	} finally {
 		warning.mockRestore()
