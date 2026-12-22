@@ -1,18 +1,15 @@
+import { randomUUID } from 'node:crypto'
 import type { Options } from './options.js'
-
-export interface FormEntries {
-	entries: [string, string | Blob][]
-}
 
 export interface SerializedDocument {
 	document: string
 	contentType: string
 }
 
-export type Body = string | Uint8Array<ArrayBuffer> | Blob | FormEntries | SerializedDocument | null
+export type Body = string | Uint8Array<ArrayBuffer> | Blob | SerializedDocument | null
 
 export interface EncodedBody {
-	bytes: Uint8Array<ArrayBuffer> | null
+	content: Uint8Array<ArrayBuffer> | Blob | null
 	contentType: string | null
 	forceUTF8?: boolean
 }
@@ -30,7 +27,7 @@ export const prepareBody = (
 	}
 
 	if (body instanceof FormData) {
-		return { entries: [...body.entries()] }
+		return multipartBody(body)
 	}
 
 	if (body instanceof URLSearchParams) {
@@ -62,45 +59,31 @@ export const prepareBody = (
 	return String(body as unknown)
 }
 
-export const encodeBody = async (body: Body): Promise<EncodedBody> => {
+export const encodeBody = (body: Body): EncodedBody => {
 	if (body === null) {
-		return { bytes: null, contentType: null }
+		return { content: null, contentType: null }
 	}
 
 	if (typeof body === 'string') {
 		return {
-			bytes: new TextEncoder().encode(body),
+			content: new TextEncoder().encode(body),
 			contentType: 'text/plain;charset=UTF-8',
 			forceUTF8: true,
 		}
 	}
 
 	if (body instanceof Uint8Array) {
-		return { bytes: body, contentType: null }
+		return { content: body, contentType: null }
 	}
 
 	if (body instanceof Blob) {
-		return { bytes: new Uint8Array(await body.arrayBuffer()), contentType: body.type || null }
+		return { content: body, contentType: body.type || null }
 	}
-
-	if ('document' in body) {
-		return {
-			bytes: new TextEncoder().encode(body.document),
-			contentType: body.contentType,
-			forceUTF8: true,
-		}
-	}
-
-	const form = new FormData()
-	for (const [name, value] of body.entries) {
-		form.append(name, value)
-	}
-
-	const response = new Response(form)
 
 	return {
-		bytes: new Uint8Array(await response.arrayBuffer()),
-		contentType: response.headers.get('content-type'),
+		content: new TextEncoder().encode(body.document),
+		contentType: body.contentType,
+		forceUTF8: true,
 	}
 }
 
@@ -161,3 +144,31 @@ const sniffTextEncoding = (bytes: Buffer, fallback: string, final: boolean): str
 
 	return fallback
 }
+
+/** Encodes like `new Response(form)`, but keeps file entries as lazy Blob parts instead of reading them into memory. */
+const multipartBody = (form: FormData): Blob => {
+	const boundary = `----formdata-${randomUUID()}`
+	const parts: BlobPart[] = []
+
+	for (const [name, value] of form) {
+		parts.push(`--${boundary}\r\nContent-Disposition: form-data; name="${escapeFieldName(name)}"`)
+
+		if (typeof value === 'string') {
+			parts.push(`\r\n\r\n${normalizeLineBreaks(value)}\r\n`)
+		} else {
+			const filename = value.name ? `; filename="${escapeQuoted(value.name)}"` : ''
+			const contentType = value.type || 'application/octet-stream'
+			parts.push(`${filename}\r\nContent-Type: ${contentType}\r\n\r\n`, value, '\r\n')
+		}
+	}
+	parts.push(`--${boundary}--\r\n`)
+
+	return new Blob(parts, { type: `multipart/form-data; boundary=${boundary}` })
+}
+
+const escapeFieldName = (name: string): string => escapeQuoted(normalizeLineBreaks(name))
+
+const escapeQuoted = (value: string): string =>
+	value.replaceAll('\n', '%0A').replaceAll('\r', '%0D').replaceAll('"', '%22')
+
+const normalizeLineBreaks = (value: string): string => value.replace(/\r?\n|\r/g, '\r\n')

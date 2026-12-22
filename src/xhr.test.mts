@@ -1,5 +1,7 @@
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, openAsBlob, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { Agent } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { Worker } from 'node:worker_threads'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { XMLHttpRequest } from '../dist/xhr.js'
@@ -34,6 +36,20 @@ const echo = (
 const jumpingWallClock = () => {
 	let now = Date.now()
 	return vi.spyOn(Date, 'now').mockImplementation(() => (now += 3_600_000))
+}
+
+const liveArrayBufferSize = (): number => {
+	if (!globalThis.gc) {
+		throw new Error('Tests require node --expose-gc')
+	}
+	globalThis.gc()
+	return process.memoryUsage().arrayBuffers
+}
+
+const formWith = (file: Blob): FormData => {
+	const form = new FormData()
+	form.append('file', file, 'upload.bin')
+	return form
 }
 
 it('starts with DOM defaults and immutable constants', () => {
@@ -335,6 +351,35 @@ it.each([true, false])('measures timeout with a monotonic clock (async: %s)', as
 	}
 
 	expect(xhr.status).toBe(200)
+})
+
+it.each([
+	['Blob', (file: Blob) => file],
+	['FormData', (file: Blob) => formWith(file)],
+])('streams %s uploads instead of reading them into memory', async (_type, toBody) => {
+	const directory = mkdtempSync(join(tmpdir(), 'xhr-upload-test-'))
+	const path = join(directory, 'upload.bin')
+	const size = 64 * 1024 * 1024
+	writeFileSync(path, new Uint8Array(size))
+
+	try {
+		const xhr = new XMLHttpRequest()
+		xhr.open('PUT', url + '/storage/streamed-upload')
+		const done = completed(xhr)
+		const before = liveArrayBufferSize()
+		let growth = Infinity
+		xhr.upload.onload = () => {
+			growth = liveArrayBufferSize() - before
+		}
+
+		xhr.send(toBody(await openAsBlob(path)))
+		await done
+
+		expect(Number(xhr.responseText)).toBeGreaterThanOrEqual(size)
+		expect(growth).toBeLessThan(size / 2)
+	} finally {
+		rmSync(directory, { recursive: true, force: true })
+	}
 })
 
 it('abort during HEADERS_RECEIVED stops data and emits abort before loadend', async () => {
