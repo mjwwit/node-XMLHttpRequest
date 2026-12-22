@@ -1,5 +1,18 @@
 import { validateHeaderName, validateHeaderValue } from 'node:http'
 
+export const toByteString = (value: string): string => {
+	const string = `${value}`
+	if (/[\u0100-\uffff]/.test(string)) {
+		throw new TypeError(`Cannot convert ${JSON.stringify(string)} to a ByteString`)
+	}
+
+	return string
+}
+
+export const normalizeHeaderValue = (value: string): string => {
+	return value.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '')
+}
+
 export const validateHeader = (name: string, value: string): void => {
 	try {
 		validateHeaderName(name)

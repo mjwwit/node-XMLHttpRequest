@@ -6,7 +6,7 @@ import { prepareBody } from './body.js'
  * Modified to describe this implementation's Node-specific APIs and behavior.
  */
 import { RequestEventTarget } from './events.js'
-import { forbiddenHeader, validateHeader } from './headers.js'
+import { forbiddenHeader, normalizeHeaderValue, toByteString, validateHeader } from './headers.js'
 import { parseMime } from './mime.js'
 import { normalizeOptions, type Options } from './options.js'
 import { ResponseData } from './response.js'
@@ -340,12 +340,13 @@ export class XMLHttpRequest extends RequestEventTarget<XMLHttpRequestEventMap> {
 		if (arguments.length < 2) {
 			throw new TypeError('setRequestHeader requires name and value')
 		}
+		name = toByteString(name)
+		value = toByteString(value)
 		if (this.#state !== 1 || this.#sending) {
 			throw invalidState()
 		}
 
-		name = String(name)
-		value = String(value).replace(/^[\t ]+|[\t ]+$/g, '')
+		value = normalizeHeaderValue(value)
 		validateHeader(name, value)
 		name = name.toLowerCase()
 		if (!this.#options.disableHeaderCheck && forbiddenHeader(name, value)) {
