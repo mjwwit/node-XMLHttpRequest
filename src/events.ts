@@ -16,13 +16,13 @@ export class ProgressEvent<T extends EventTarget = EventTarget>
 	}
 }
 
-const finiteNumber = (value: unknown, member: string): number => {
-	const number = Number(value)
-	if (!Number.isFinite(number)) {
-		throw new TypeError(`ProgressEventInit.${member} must be a finite number`)
-	}
-
-	return number
+export const fireProgressEvent = (
+	target: EventTarget,
+	type: string,
+	loaded = 0,
+	total = 0,
+): void => {
+	target.dispatchEvent(new ProgressEvent(type, { loaded, total, lengthComputable: total > 0 }))
 }
 
 type Handler =
@@ -208,8 +208,13 @@ export class RequestEventTarget<
 		this.#listeners.set(type, listener)
 		this.addEventListener(type, listener)
 	}
+}
 
-	emit(type: string, loaded = 0, total = 0): void {
-		this.dispatchEvent(new ProgressEvent(type, { loaded, total, lengthComputable: total > 0 }))
+const finiteNumber = (value: unknown, member: string): number => {
+	const number = Number(value)
+	if (!Number.isFinite(number)) {
+		throw new TypeError(`ProgressEventInit.${member} must be a finite number`)
 	}
+
+	return number
 }

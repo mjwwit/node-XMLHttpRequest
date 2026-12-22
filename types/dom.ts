@@ -17,3 +17,7 @@ new XMLHttpRequest().upload.addEventListener('progress', (event) => {
 new XMLHttpRequest().responseType = 'buffer'
 // @ts-expect-error Invalid option must not compile.
 new XMLHttpRequest({ syncPolicy: 'maybe' })
+// @ts-expect-error Events are dispatched internally only.
+new XMLHttpRequest().emit('load')
+// @ts-expect-error Upload events are dispatched internally only.
+new XMLHttpRequest().upload.emit('load')
