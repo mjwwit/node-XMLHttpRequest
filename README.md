@@ -47,7 +47,7 @@ Node uses worker-style XHR rules, including on its main thread: synchronous time
 
 ## Node options
 
-Pass options to the constructor. Options are also available as the ESM `Options` type.
+Pass options to the constructor. Options are also available as the ESM `Options` type and, in CommonJS TypeScript, as `XMLHttpRequest.Options`.
 
 | Option                                              | Default       | Behavior                                                                                                        |
 | --------------------------------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -94,7 +94,7 @@ Pass a URL as the first argument to try another endpoint, for example `node exam
 
 `pnpm format` applies Oxfmt formatting. Oxlint includes type-aware rules. TypeScript 7 checks production code, the example, colocated tests, DOM assignability and both package export styles. `pnpm check` runs all gates.
 
-`pnpm test:package` runs `scripts/package.mts` directly with Node. It uses `pnpm pack` (including the `prepack` build), then runs and typechecks the fixtures from `scripts/fixtures/package` against the extracted package in a temporary consumer directory.
+`pnpm test:package` runs `scripts/package.mts` directly with Node. It uses `pnpm pack` (including the `prepack` build), lints the tarball with publint and checks its type resolution with Are the Types Wrong. Then it runs and typechecks the fixtures from `scripts/fixtures/package` against the extracted package in a temporary consumer directory, with both `NodeNext` and `Bundler` module resolution, and asserts that internal paths such as `dist/xhr.js` are not importable., and that it ships no source maps. `pnpm build` emits no source maps; the test setup builds with `--sourceMap` for coverage.
 
 `src/xhr.ts` owns the API and state transitions. Separate modules own events, headers, body conversion, response decoding, options, HTTP/resource transport and the synchronous worker bridge. Colocated Vitest tests include the coverage migrated from all 25 original compatibility test files. Security regressions (credential stripping on redirects, TLS verification, header injection) live in `src/security.test.mts`. The 400 MB transfer regression and its five-second download gate run alone after all other tests, in `src/performance.test.mts`. Shared HTTP/TLS fixtures live in `src/test-support` and are excluded from production builds. Selected Web Platform Tests are adapted with provenance and license in [src/wpt.test.md](src/wpt.test.md). This is not a claim of complete WPT conformance.
 

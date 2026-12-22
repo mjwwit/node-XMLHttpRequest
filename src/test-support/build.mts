@@ -7,5 +7,5 @@ export default (project: TestProject): void => {
 }
 
 const build = (): void => {
-	execSync('pnpm build', { stdio: 'inherit' })
+	execSync('pnpm build --sourceMap', { stdio: 'inherit' })
 }

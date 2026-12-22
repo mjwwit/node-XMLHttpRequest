@@ -16,8 +16,8 @@ The package's implementation remains covered by its MIT license. The Apache lice
 
 ## Web Platform Tests
 
-Selected XMLHttpRequest tests are adapted from [Web Platform Tests](https://github.com/web-platform-tests/wpt/tree/master/xhr).
+Selected XMLHttpRequest tests are adapted from [Web Platform Tests](https://github.com/web-platform-tests/wpt/tree/master/xhr). The tests are not part of the npm package.
 
 Copyright © web-platform-tests contributors.
 
-Licensed under the BSD 3-Clause license. See [licenses/WPT-LICENSE.md](licenses/WPT-LICENSE.md).
+Licensed under the BSD 3-Clause license. See [licenses/WPT-LICENSE.md](https://github.com/mjwwit/node-XMLHttpRequest/blob/master/licenses/WPT-LICENSE.md).

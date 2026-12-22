@@ -2,6 +2,15 @@
 	"name": "xmlhttprequest-ssl",
 	"version": "5.0.0",
 	"description": "XMLHttpRequest for Node",
+	"keywords": [
+		"ajax",
+		"http",
+		"https",
+		"whatwg",
+		"xhr",
+		"xmlhttprequest"
+	],
+	"homepage": "https://github.com/mjwwit/node-XMLHttpRequest#readme",
 	"bugs": "https://github.com/mjwwit/node-XMLHttpRequest/issues",
 	"license": "MIT",
 	"author": {
@@ -16,8 +25,10 @@
 		"LICENSE",
 		"README.md",
 		"THIRD_PARTY_NOTICES.md",
-		"licenses"
+		"licenses/TypeScript.txt"
 	],
+	"type": "commonjs",
+	"sideEffects": false,
 	"main": "./dist/index.js",
 	"types": "./dist/index.d.ts",
 	"imports": {
@@ -40,7 +51,7 @@
 		"./package.json": "./package.json"
 	},
 	"scripts": {
-		"build": "rimraf dist && tsc -p tsconfig.build.json",
+		"build": "node scripts/clean.mts && tsc -p tsconfig.build.json",
 		"typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p types/tsconfig.json",
 		"lint": "oxlint --type-aware --deny-warnings",
 		"format": "oxfmt .",
@@ -53,12 +64,13 @@
 	},
 	"dependencies": {},
 	"devDependencies": {
-		"@types/node": "^24.19.2",
+		"@arethetypeswrong/cli": "0.18.6",
+		"@types/node": "24.19.2",
 		"@vitest/coverage-v8": "5.0.5",
 		"oxfmt": "0.74.0",
 		"oxlint": "1.89.0",
 		"oxlint-tsgolint": "7.0.2005",
-		"rimraf": "^6.1.3",
+		"publint": "0.3.25",
 		"typescript": "7.0.2",
 		"vitest": "5.0.5"
 	},
