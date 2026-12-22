@@ -8,10 +8,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isMarkedAsUntransferable, Worker } from 'node:worker_threads'
 import { gzipSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { noBody } from '../dist/body.js'
-import { performRequest } from '../dist/transport.js'
-import { XMLHttpRequest } from '../dist/xhr.js'
-import { completed, request, startServer } from './test-support/xhr.mjs'
+import { noBody } from '#lib/body.js'
+import { performRequest } from '#lib/transport.js'
+import { XMLHttpRequest } from '#lib/xhr.js'
+import { echo, expectNetworkError, request, send, startServer } from './test-support/xhr.mjs'
 
 let server: Worker
 let methodServer: Worker
@@ -45,7 +45,7 @@ it('reports unsolicited HTTP upgrades as asynchronous network errors', async () 
 	const xhr = new XMLHttpRequest()
 	xhr.open('GET', url + '/upgrade')
 
-	await failed(xhr, false)
+	await expectNetworkError(xhr, false)
 
 	expect(xhr.status).toBe(0)
 })
@@ -56,7 +56,7 @@ it('fails instead of bypassing a custom agent when a redirect changes the scheme
 	xhr.open('GET', url + '/redirect?to=' + encodeURIComponent(tlsURL + '/echo'))
 
 	try {
-		await failed(xhr, false)
+		await expectNetworkError(xhr, false)
 
 		expect(xhr.status).toBe(0)
 	} finally {
@@ -65,7 +65,7 @@ it('fails instead of bypassing a custom agent when a redirect changes the scheme
 })
 
 it('rejects unsolicited HTTP upgrades with unlimited synchronous timeout', async () => {
-	const worker = new Worker(new URL('./test-support/sync-upgrade.mts', import.meta.url), {
+	const worker = new Worker(new URL('./test-support/isolated-sync-request.mts', import.meta.url), {
 		workerData: url + '/upgrade',
 	})
 
@@ -106,10 +106,8 @@ it.each([
 	const progress: [number, number, boolean][] = []
 	xhr.onprogress = (event) => progress.push([event.loaded, event.total, event.lengthComputable])
 	xhr.open('GET', url + path)
-	const done = completed(xhr)
 
-	xhr.send()
-	await done
+	await send(xhr, false)
 
 	const size = Buffer.byteLength(xhr.responseText)
 	expect(progress.at(-1)).toEqual([size, computable ? size : 0, computable])
@@ -125,12 +123,10 @@ it.each([
 	for (const [name, value] of Object.entries(headers)) {
 		xhr.setRequestHeader(name, value)
 	}
-	const done = completed(xhr)
 
-	xhr.send()
-	await done
+	await send(xhr, false)
 
-	const echoed = JSON.parse(xhr.responseText) as { headers: Record<string, string> }
+	const echoed = echo(xhr)
 	expect(echoed.headers['accept-encoding']).toBe(expected)
 })
 
@@ -138,12 +134,10 @@ it('keeps an Accept-Encoding set with disableHeaderCheck', async () => {
 	const xhr = new XMLHttpRequest({ disableHeaderCheck: true })
 	xhr.open('GET', url + '/echo')
 	xhr.setRequestHeader('Accept-Encoding', 'br')
-	const done = completed(xhr)
 
-	xhr.send()
-	await done
+	await send(xhr, false)
 
-	const echoed = JSON.parse(xhr.responseText) as { headers: Record<string, string> }
+	const echoed = echo(xhr)
 	expect(echoed.headers['accept-encoding']).toBe('br')
 })
 
@@ -154,7 +148,7 @@ describe.each([false, true])('sync=%s', (sync) => {
 			const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
 			xhr.open('GET', methodURLs.http + '/upgrade?headers=' + headers, !sync)
 
-			await failed(xhr, sync)
+			await expectNetworkError(xhr, sync)
 
 			expect(xhr.status).toBe(0)
 		},
@@ -172,13 +166,11 @@ describe.each([false, true])('sync=%s', (sync) => {
 				xhr.open(method, methodURLs[protocol] + '/echo', !sync)
 				xhr.setRequestHeader('Expect', '100-continue')
 				xhr.setRequestHeader('X-Custom', 'retained')
-				const done = sync ? undefined : completed(xhr)
 
-				xhr.send('payload ✓')
-				await done
+				await send(xhr, sync, 'payload ✓')
 
 				expect(xhr.status).toBe(200)
-				expect(JSON.parse(xhr.responseText)).toMatchObject({
+				expect(echo(xhr)).toMatchObject({
 					method,
 					body: 'payload ✓',
 					headers: { expect: '100-continue', 'x-custom': 'retained' },
@@ -192,13 +184,11 @@ describe.each([false, true])('sync=%s', (sync) => {
 		async (status) => {
 			const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
 			xhr.open('pAtCh', methodURLs.http + '/?redirect=' + status, !sync)
-			const done = sync ? undefined : completed(xhr)
 
-			xhr.send('payload')
-			await done
+			await send(xhr, sync, 'payload')
 
 			expect(xhr.status).toBe(200)
-			expect(JSON.parse(xhr.responseText)).toMatchObject({
+			expect(echo(xhr)).toMatchObject({
 				method: status === 303 ? 'GET' : 'pAtCh',
 				body: status === 303 ? '' : 'payload',
 				path: '/echo',
@@ -241,7 +231,7 @@ describe.each([false, true])('sync=%s', (sync) => {
 		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
 		xhr.open('GET', url + '/encoded?codings=gzip,br&corrupt=' + layer, !sync)
 
-		await failed(xhr, sync)
+		await expectNetworkError(xhr, sync)
 
 		expect(xhr.status).toBe(0)
 	})
@@ -250,10 +240,8 @@ describe.each([false, true])('sync=%s', (sync) => {
 		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
 		xhr.open('GET', url + '/encoded?codings=unsupported,gzip', !sync)
 		xhr.responseType = 'arraybuffer'
-		const done = sync ? undefined : completed(xhr)
 
-		xhr.send()
-		await done
+		await send(xhr, sync)
 
 		expect(xhr.status).toBe(200)
 		expect(Buffer.from(xhr.response as ArrayBuffer)).toEqual(gzipSync('compressed ✓'))
@@ -266,10 +254,8 @@ describe.each([false, true])('sync=%s', (sync) => {
 	] as const)('ignores content coding for bodyless %s %s responses', async (method, status) => {
 		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
 		xhr.open(method, url + `/encoded?codings=gzip,br&corrupt=outer&status=${status}`, !sync)
-		const done = sync ? undefined : completed(xhr)
 
-		xhr.send()
-		await done
+		await send(xhr, sync)
 
 		expect(xhr.status).toBe(status)
 		expect(xhr.responseText).toBe('')
@@ -284,10 +270,8 @@ describe.each([false, true])('sync=%s', (sync) => {
 		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled', allowFileSystemResources: true })
 		xhr.open('GET', binaryURL, !sync)
 		xhr.responseType = 'arraybuffer'
-		const done = sync ? undefined : completed(xhr)
 
-		xhr.send()
-		await done
+		await send(xhr, sync)
 
 		expect(xhr.status).toBe(200)
 		expect(xhr.response).toBeInstanceOf(ArrayBuffer)
@@ -301,7 +285,7 @@ describe.each([false, true])('sync=%s', (sync) => {
 		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled', ...options })
 		xhr.open('GET', textURL, !sync)
 
-		await failed(xhr, sync)
+		await expectNetworkError(xhr, sync)
 
 		expect(xhr.status).toBe(0)
 	})
@@ -319,7 +303,7 @@ describe.each([false, true])('sync=%s', (sync) => {
 		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled', allowFileSystemResources: true })
 		xhr.open('GET', target, !sync)
 
-		await failed(xhr, sync)
+		await expectNetworkError(xhr, sync)
 
 		expect(xhr.status).toBe(0)
 	})
@@ -351,16 +335,56 @@ describe.each([false, true])('sync=%s', (sync) => {
 		})
 		xhr.open('GET', target(), !sync)
 
-		await failed(xhr, sync)
+		await expectNetworkError(xhr, sync)
 
 		expect(xhr.status).toBe(0)
+	})
+
+	it.each(['ftp://127.0.0.1/file.txt', 'ws://127.0.0.1/', 'blob:http://127.0.0.1/id'])(
+		'rejects the unsupported scheme of %s',
+		async (target) => {
+			const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
+			xhr.open('GET', target, !sync)
+
+			await expectNetworkError(xhr, sync)
+		},
+	)
+
+	it('rejects a missing local file', async () => {
+		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled', allowFileSystemResources: true })
+		xhr.open('GET', pathToFileURL(join(directory, 'missing.txt')).href, !sync)
+
+		await expectNetworkError(xhr, sync)
+	})
+
+	it.each([
+		['sends a passphrase-protected PFX client certificate', { passphrase: 'secret' }, true],
+		['rejects a PFX with the wrong passphrase', { passphrase: 'wrong' }, false],
+		['rejects an unknown cipher list', { passphrase: 'secret', ciphers: 'NO-SUCH-CIPHER' }, false],
+	])('%s', async (_, options, succeeds) => {
+		const xhr = new XMLHttpRequest({
+			syncPolicy: 'enabled',
+			rejectUnauthorized: false,
+			pfx: readFileSync(new URL('./test-support/tls/client.pfx', import.meta.url)),
+			...options,
+		})
+		xhr.open('GET', tlsURL + '/echo', !sync)
+
+		if (!succeeds) {
+			await expectNetworkError(xhr, sync)
+			return
+		}
+
+		await send(xhr, sync)
+
+		expect(echo(xhr)).toMatchObject({ clientCertificate: true })
 	})
 
 	it('rejects non-GET local file requests', async () => {
 		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled', allowFileSystemResources: true })
 		xhr.open('POST', textURL, !sync)
 
-		await failed(xhr, sync)
+		await expectNetworkError(xhr, sync)
 
 		expect(xhr.status).toBe(0)
 	})
@@ -370,9 +394,8 @@ describe.each([false, true])('sync=%s', (sync) => {
 		const progress: number[] = []
 		xhr.onprogress = (event) => progress.push(event.loaded)
 		xhr.open('HEAD', 'data:,hello', !sync)
-		const done = sync ? undefined : completed(xhr)
-		xhr.send()
-		await done
+
+		await send(xhr, sync)
 
 		expect(xhr.status).toBe(200)
 		expect(xhr.responseText).toBe('')
@@ -402,7 +425,7 @@ describe.each([false, true])('sync=%s', (sync) => {
 		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
 		xhr.open('GET', dataURL, !sync)
 
-		await failed(xhr, sync)
+		await expectNetworkError(xhr, sync)
 
 		expect(xhr.status).toBe(0)
 	})
@@ -412,17 +435,13 @@ describe.each([false, true])('sync=%s', (sync) => {
 		async (method) => {
 			const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
 			xhr.open(method.toLowerCase(), url + '/' + method, !sync)
-			const done = sync ? undefined : completed(xhr)
 
-			xhr.send()
-			await done
+			await send(xhr, sync)
 
 			expect(xhr.status).toBe(200)
 			expect(xhr.getResponseHeader('x-method')).toBe(method)
 
-			const result = xhr.responseText
-				? (JSON.parse(xhr.responseText) as { method: string; path: string })
-				: undefined
+			const result = xhr.responseText ? echo(xhr) : undefined
 
 			expect([result?.method, result?.path, xhr.responseText === '']).toEqual(
 				method === 'HEAD' ? [undefined, undefined, true] : [method, '/' + method, false],
@@ -434,7 +453,7 @@ describe.each([false, true])('sync=%s', (sync) => {
 		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
 		xhr.open('GET', url + '/duplicate-location', !sync)
 
-		await failed(xhr, sync)
+		await expectNetworkError(xhr, sync)
 
 		expect(xhr.status).toBe(0)
 	})
@@ -480,7 +499,7 @@ describe.each([false, true])('sync=%s', (sync) => {
 		})
 		xhr.open('GET', tlsURL + downgradePath(), !sync)
 
-		await failed(xhr, sync)
+		await expectNetworkError(xhr, sync)
 
 		expect(xhr.status).toBe(0)
 	})
@@ -495,14 +514,14 @@ describe.each([false, true])('sync=%s', (sync) => {
 		})
 
 		expect(xhr.status).toBe(200)
-		expect(JSON.parse(xhr.responseText)).toMatchObject({ clientCertificate })
+		expect(echo(xhr)).toMatchObject({ clientCertificate })
 	})
 
 	it.each(['/chain?remaining=20', '/unsafe'])('rejects redirects: %s', async (path) => {
 		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled', maxRedirects: 10 })
 		xhr.open('GET', url + path, !sync)
 
-		await failed(xhr, sync)
+		await expectNetworkError(xhr, sync)
 
 		expect(xhr.status).toBe(0)
 	})
@@ -521,25 +540,3 @@ const clientCertificateOptions = (): { key: Buffer; cert: Buffer } => ({
 	key: readFileSync(new URL('./test-support/tls/key.pem', import.meta.url)),
 	cert: readFileSync(new URL('./test-support/tls/cert.pem', import.meta.url)),
 })
-
-const failed = async (xhr: XMLHttpRequest, sync: boolean): Promise<void> => {
-	const events: string[] = []
-	for (const type of ['error', 'load', 'loadend']) {
-		xhr.addEventListener(type, () => events.push(type))
-	}
-
-	const send = {
-		sync: () => expect(() => xhr.send()).toThrow(expect.objectContaining({ name: 'NetworkError' })),
-		async: async () => {
-			const done = completed(xhr)
-
-			xhr.send()
-			await done
-		},
-	}
-
-	await send[sync ? 'sync' : 'async']()
-
-	expect([xhr.readyState, xhr.status, xhr.statusText, xhr.responseText]).toEqual([4, 0, '', ''])
-	expect(events).toEqual(sync ? [] : ['error', 'loadend'])
-}

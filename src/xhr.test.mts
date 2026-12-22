@@ -4,8 +4,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Worker } from 'node:worker_threads'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { XMLHttpRequest } from '../dist/xhr.js'
-import { completed, request, startServer } from './test-support/xhr.mjs'
+import { XMLHttpRequest } from '#lib/xhr.js'
+import {
+	completed,
+	echo,
+	recordEvents,
+	request,
+	send,
+	startServer,
+	thrownName,
+} from './test-support/xhr.mjs'
 
 let server: Worker
 let url: string
@@ -18,20 +26,6 @@ beforeAll(async () => {
 afterAll(async () => {
 	await server.terminate()
 })
-
-const echo = (
-	xhr: XMLHttpRequest,
-): {
-	method: string
-	body: string
-	headers: Record<string, string>
-} => {
-	return JSON.parse(xhr.responseText) as {
-		method: string
-		body: string
-		headers: Record<string, string>
-	}
-}
 
 const jumpingWallClock = () => {
 	let now = Date.now()
@@ -113,9 +107,8 @@ it('ignores unknown responseType values, even when the state forbids changes', a
 	}).toThrow(TypeError)
 
 	xhr.open('GET', 'data:,done')
-	const done = completed(xhr)
-	xhr.send()
-	await done
+
+	await send(xhr, false)
 
 	expect(() => {
 		xhr.responseType = 'bogus' as XMLHttpRequestResponseType
@@ -126,29 +119,36 @@ it('ignores unknown responseType values, even when the state forbids changes', a
 	expect(xhr.responseType).toBe('blob')
 })
 
-it('validates methods, URLs, states and headers', () => {
+it.each([
+	['send() before open()', 'InvalidStateError', (xhr: XMLHttpRequest) => xhr.send()],
+	['a forbidden method', 'SecurityError', (xhr: XMLHttpRequest) => xhr.open('TRaCE', url)],
+	['an invalid method', 'SyntaxError', (xhr: XMLHttpRequest) => xhr.open('bad method', url)],
+	[
+		'a relative URL without origin',
+		'SyntaxError',
+		(xhr: XMLHttpRequest) => xhr.open('GET', 'relative'),
+	],
+	[
+		'an invalid header name',
+		'SyntaxError',
+		(xhr: XMLHttpRequest) => {
+			xhr.open('GET', url)
+			xhr.setRequestHeader('bad\nname', 'x')
+		},
+	],
+])('rejects %s with %s', (_, name, act) => {
+	expect(() => act(new XMLHttpRequest())).toThrow(expect.objectContaining({ name }))
+})
+
+it('ignores forbidden request headers and combines repeated ones', () => {
 	const xhr = new XMLHttpRequest()
-
-	expect(() => xhr.send()).toThrow(expect.objectContaining({ name: 'InvalidStateError' }))
-	expect(() => xhr.open('TRaCE', url)).toThrow(expect.objectContaining({ name: 'SecurityError' }))
-	expect(() => xhr.open('bad method', url)).toThrow(
-		expect.objectContaining({ name: 'SyntaxError' }),
-	)
-	expect(() => xhr.open('GET', 'relative')).toThrow(
-		expect.objectContaining({ name: 'SyntaxError' }),
-	)
-
 	xhr.open('GET', url)
 
-	expect(() => xhr.setRequestHeader('bad\nname', 'x')).toThrow(
-		expect.objectContaining({ name: 'SyntaxError' }),
-	)
-	expect(xhr.setRequestHeader('Cookie', 'x=y')).toBeUndefined()
-	expect(xhr.getRequestHeader('cookie')).toBeNull()
-
+	xhr.setRequestHeader('Cookie', 'x=y')
 	xhr.setRequestHeader('X-Test', ' first ')
 	xhr.setRequestHeader('x-test', 'second')
 
+	expect(xhr.getRequestHeader('cookie')).toBeNull()
 	expect(xhr.getRequestHeader('X-TEST')).toBe('first, second')
 })
 
@@ -179,84 +179,85 @@ it.each(['TRACK', 'TRACE', 'CONNECT'])('rejects forbidden method %s', (method) =
 	expect(() => xhr.open(method, url)).toThrow(expect.objectContaining({ name: 'SecurityError' }))
 })
 
+it.each([false, true])('rejects send() and setRequestHeader() once sent; sync=%s', async (sync) => {
+	const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
+	xhr.open('GET', url + '/text', !sync)
+	const done = send(xhr, sync)
+
+	expect(() => xhr.send()).toThrow(expect.objectContaining({ name: 'InvalidStateError' }))
+	expect(() => xhr.setRequestHeader('X-Late', '1')).toThrow(
+		expect.objectContaining({ name: 'InvalidStateError' }),
+	)
+
+	await done
+
+	expect(xhr.status).toBe(200)
+	expect(() => xhr.send()).toThrow(expect.objectContaining({ name: 'InvalidStateError' }))
+})
+
 describe.each([false, true])('sync=%s', (sync) => {
-	it('supports all standard body forms, including binary slices and multipart files', async () => {
-		const bytes = new Uint8Array([120, 65, 66, 120])
+	it.each([
+		['a string', () => 'hello ✓', 'hello ✓', 'text/plain;charset=UTF-8'],
+		[
+			'a typed array slice',
+			() => new Uint8Array([120, 65, 66, 120]).subarray(1, 3),
+			'AB',
+			undefined,
+		],
+		[
+			'a DataView',
+			() => new DataView(new Uint8Array([120, 65, 66, 120]).buffer, 1, 2),
+			'AB',
+			undefined,
+		],
+		['an ArrayBuffer', () => new Uint8Array([65, 66]).buffer, 'AB', undefined],
+		[
+			'URLSearchParams',
+			() => new URLSearchParams({ x: 'a b' }),
+			'x=a+b',
+			'application/x-www-form-urlencoded;charset=UTF-8',
+		],
+		['a Blob', () => new Blob(['blob'], { type: 'text/custom' }), 'blob', 'text/custom'],
+	])('sends %s', async (_, body, expected, type) => {
+		const sent = echo(await request(url + '/echo', sync, body()))
+
+		expect(sent.body).toBe(expected)
+		expect(sent.headers['content-type']).toBe(type)
+	})
+
+	it('sends FormData as multipart with fields and files', async () => {
 		const form = new FormData()
 		form.append('field', 'value')
 		form.append('file', new Blob(['file contents'], { type: 'text/plain' }), 'sample.txt')
 
-		const bodies: XMLHttpRequestBodyInit[] = [
-			'hello ✓',
-			bytes.subarray(1, 3),
-			new DataView(bytes.buffer, 1, 2),
-			new Uint8Array([65, 66]).buffer,
-			new URLSearchParams({ x: 'a b' }),
-			new Blob(['blob'], { type: 'text/custom' }),
-			form,
-		]
-		const results = []
+		const sent = echo(await request(url + '/echo', sync, form))
 
-		for (const body of bodies) {
-			results.push(echo(await request(url + '/echo', sync, body)))
-		}
-
-		expect(results.map((result) => result.body).slice(0, 6)).toEqual([
-			'hello ✓',
-			'AB',
-			'AB',
-			'AB',
-			'x=a+b',
-			'blob',
-		])
-		expect(results[4]?.headers['content-type']).toBe(
-			'application/x-www-form-urlencoded;charset=UTF-8',
-		)
-		expect(results[6]?.headers['content-type']).toMatch(/^multipart\/form-data; boundary=/)
-		expect(results[6]?.body).toContain('name="field"')
-		expect(results[6]?.body).toContain('file contents')
-		expect(results[6]?.body).toContain('filename="sample.txt"')
+		expect(sent.headers['content-type']).toMatch(/^multipart\/form-data; boundary=/)
+		expect(sent.body).toContain('name="field"')
+		expect(sent.body).toContain('file contents')
+		expect(sent.body).toContain('filename="sample.txt"')
 	})
 
-	it('handles text, JSON, arraybuffer, Blob, empty responses and response getter guards', async () => {
-		for (const type of ['', 'text', 'json', 'arraybuffer', 'blob'] as const) {
-			const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
-			xhr.open('GET', url + '/echo', !sync)
-			xhr.responseType = type
-			const done = sync ? undefined : completed(xhr)
+	it.each([
+		['', 'string', undefined],
+		['text', 'string', undefined],
+		['json', 'Object', 'InvalidStateError'],
+		['arraybuffer', 'ArrayBuffer', 'InvalidStateError'],
+		['blob', 'Blob', 'InvalidStateError'],
+	] as const)('returns a %j response of kind %s', async (type, kind, responseTextError) => {
+		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
+		xhr.open('GET', url + '/echo', !sync)
+		xhr.responseType = type
 
-			xhr.send()
-			await done
+		await send(xhr, sync)
 
-			expect(xhr.status).toBe(200)
+		expect(xhr.status).toBe(200)
+		expect(kindOf(xhr.response)).toBe(kind)
+		expect(thrownName(() => xhr.responseText)).toBe(responseTextError)
+		expect(thrownName(() => (xhr.responseType = 'json'))).toBe('InvalidStateError')
+	})
 
-			const checks = {
-				'': () => expect(xhr.response).toBe(xhr.responseText),
-				text: () => expect(xhr.response).toBe(xhr.responseText),
-				json: () => expect(xhr.response).toMatchObject({ method: 'GET' }),
-				arraybuffer: () => expect(xhr.response).toBeInstanceOf(ArrayBuffer),
-				blob: () => expect(xhr.response).toBeInstanceOf(Blob),
-			}
-
-			checks[type]()
-
-			const text = () => xhr.responseText
-			const textChecks = {
-				'': () => expect(text()).toBeTypeOf('string'),
-				text: () => expect(text()).toBeTypeOf('string'),
-				json: () => expect(text).toThrow(expect.objectContaining({ name: 'InvalidStateError' })),
-				arraybuffer: () =>
-					expect(text).toThrow(expect.objectContaining({ name: 'InvalidStateError' })),
-				blob: () => expect(text).toThrow(expect.objectContaining({ name: 'InvalidStateError' })),
-			}
-
-			textChecks[type]()
-
-			expect(() => {
-				xhr.responseType = 'json'
-			}).toThrow(expect.objectContaining({ name: 'InvalidStateError' }))
-		}
-
+	it('returns an empty 204 response', async () => {
 		expect((await request(url + '/empty', sync)).status).toBe(204)
 	})
 
@@ -288,10 +289,8 @@ describe.each([false, true])('sync=%s', (sync) => {
 		xhr.open('GET', url + '/cross', !sync)
 		xhr.setRequestHeader('Authorization', 'secret')
 		xhr.setRequestHeader('Cookie', 'secret')
-		const done = sync ? undefined : completed(xhr)
 
-		xhr.send()
-		await done
+		await send(xhr, sync)
 
 		expect(echo(xhr).headers['authorization']).toBeUndefined()
 		expect(echo(xhr).headers['cookie']).toBeUndefined()
@@ -322,10 +321,8 @@ describe.each([false, true])('sync=%s', (sync) => {
 			documentSerializer: () => '<root/>',
 		})
 		sender.open('POST', url + '/echo', !sync)
-		const done = sync ? undefined : completed(sender)
 
-		sender.send(document)
-		await done
+		await send(sender, sync, document)
 
 		expect(echo(sender).body).toBe('<root/>')
 	})
@@ -389,18 +386,13 @@ it('rejects custom sync agents clearly', () => {
 
 it('async timeout emits ordered terminal events and resets response', async () => {
 	const xhr = new XMLHttpRequest()
-	const events: string[] = []
 	xhr.open('GET', url + '/slow')
 	xhr.timeout = 30
-	for (const type of ['readystatechange', 'timeout', 'error', 'load', 'loadend']) {
-		xhr.addEventListener(type, () => events.push(type))
-	}
-	const done = completed(xhr)
+	const events = recordEvents(xhr)
 
-	xhr.send()
-	await done
+	await send(xhr, false)
 
-	expect(events).toEqual(['readystatechange', 'timeout', 'loadend'])
+	expect(events).toEqual(['loadstart(0,0,false)', 4, 'timeout(0,0,false)', 'loadend(0,0,false)'])
 	expect([xhr.status, xhr.statusText, xhr.response]).toEqual([0, '', ''])
 })
 
@@ -452,22 +444,48 @@ it.each([
 
 it('abort during HEADERS_RECEIVED stops data and emits abort before loadend', async () => {
 	const xhr = new XMLHttpRequest()
-	const events: string[] = []
+	xhr.open('GET', url + '/trickle')
+	const events = recordEvents(xhr)
 	xhr.onreadystatechange = () => {
 		if (xhr.readyState === 2) {
 			xhr.abort()
 		}
 	}
-	for (const type of ['abort', 'error', 'load', 'loadend']) {
-		xhr.addEventListener(type, () => events.push(type))
-	}
-	xhr.open('GET', url + '/trickle')
-	const done = completed(xhr)
 
-	xhr.send()
-	await done
+	await send(xhr, false)
 
-	expect(events).toEqual(['abort', 'loadend'])
+	expect(events).toEqual(['loadstart(0,0,false)', 2, 4, 'abort(0,0,false)', 'loadend(0,0,false)'])
+	expect(xhr.readyState).toBe(0)
+})
+
+it.each([
+	[
+		'in upload loadstart',
+		(xhr: XMLHttpRequest) => xhr.upload.addEventListener('loadstart', () => xhr.abort()),
+	],
+	[
+		'while uploading',
+		(xhr: XMLHttpRequest) =>
+			xhr.addEventListener('loadstart', () => queueMicrotask(() => xhr.abort())),
+	],
+])('abort %s fires upload abort events before the request abort events', async (_, abort) => {
+	const xhr = new XMLHttpRequest()
+	const body = new Uint8Array(32 * 1024 * 1024)
+	xhr.open('POST', url + '/hang')
+	const events = recordEvents(xhr)
+	abort(xhr)
+
+	await send(xhr, false, body)
+
+	expect(events).toEqual([
+		'loadstart(0,0,false)',
+		`upload.loadstart(0,${body.length},true)`,
+		4,
+		'upload.abort(0,0,false)',
+		'upload.loadend(0,0,false)',
+		'abort(0,0,false)',
+		'loadend(0,0,false)',
+	])
 	expect(xhr.readyState).toBe(0)
 })
 
@@ -517,10 +535,8 @@ it('reentrant open/send prevents stale request completion', async () => {
 		}
 	}
 	xhr.open('GET', url + '/trickle')
-	const done = completed(xhr)
 
-	xhr.send()
-	await done
+	await send(xhr, false)
 
 	expect(xhr.responseText).toBe('new')
 })
@@ -538,10 +554,8 @@ it('reports upload progress before upload load/loadend', async () => {
 		})
 	}
 	xhr.open('POST', url + '/echo')
-	const done = completed(xhr)
 
-	xhr.send('payload')
-	await done
+	await send(xhr, false, 'payload')
 
 	expect(events).toEqual(['loadstart', 'progress', 'load', 'loadend'])
 	expect(progress).toMatchObject({ loaded: 7, total: 7, lengthComputable: true })
@@ -558,10 +572,8 @@ it.each([
 		loadstart = event
 	}
 	xhr.open('POST', url + '/echo')
-	const done = completed(xhr)
 
-	xhr.send(body())
-	await done
+	await send(xhr, false, body())
 
 	const sent = Number(echo(xhr).headers['content-length'])
 	expect(sent).toBe(length ?? sent)
@@ -578,10 +590,8 @@ it('fires no upload events for a data: URL, which never transmits the body', asy
 		xhr.addEventListener(type, () => events.push(type))
 	}
 	xhr.open('POST', 'data:,hello')
-	const done = completed(xhr)
 
-	xhr.send('abc')
-	await done
+	await send(xhr, false, 'abc')
 
 	expect(xhr.responseText).toBe('hello')
 	expect(events).toEqual(['loadstart', 'load', 'loadend'])
@@ -594,38 +604,34 @@ it('terminates an incomplete upload when the server responds early', async () =>
 		xhr.upload.addEventListener(type, () => events.push(type))
 	}
 	xhr.open('POST', url + '/early-response')
-	const done = completed(xhr)
-	xhr.send(Buffer.alloc(32 * 1024 * 1024))
-	await done
+
+	await send(xhr, false, Buffer.alloc(32 * 1024 * 1024))
 
 	expect(xhr.status).toBe(413)
 	expect(events).toEqual(['loadstart', 'error', 'loadend'])
 })
 
-it('emits final async progress before DONE, then readystatechange/load/loadend', async () => {
+it('emits progress per chunk and a final progress before DONE, then load and loadend', async () => {
 	const xhr = new XMLHttpRequest()
-	const events: string[] = []
 	xhr.open('GET', url + '/trickle')
-	xhr.onprogress = () => {
-		events.push(`progress:${xhr.readyState}`)
-	}
-	xhr.onreadystatechange = () => {
-		if (xhr.readyState === 4) {
-			events.push('done')
-		}
-	}
-	xhr.onload = () => {
-		events.push('load')
-	}
-	xhr.onloadend = () => {
-		events.push('loadend')
-	}
-	const done = completed(xhr)
+	const events = recordEvents(xhr)
 
-	xhr.send()
-	await done
+	await send(xhr, false)
 
-	expect(events.slice(-4)).toEqual(['progress:3', 'done', 'load', 'loadend'])
+	expect(events).toEqual([
+		'loadstart(0,0,false)',
+		2,
+		3,
+		'progress(2,6,true)',
+		3,
+		'progress(4,6,true)',
+		3,
+		'progress(6,6,true)',
+		'progress(6,6,true)',
+		4,
+		'load(6,6,true)',
+		'loadend(6,6,true)',
+	])
 })
 
 it('sync success emits only terminal state and load events before send returns', () => {
@@ -646,10 +652,8 @@ it('uses full unsigned timeout range without Node timer overflow', async () => {
 	const xhr = new XMLHttpRequest()
 	xhr.timeout = 0xffffffff
 	xhr.open('GET', url + '/trickle')
-	const done = completed(xhr)
 
-	xhr.send()
-	await done
+	await send(xhr, false)
 
 	expect(xhr.status).toBe(200)
 })
@@ -718,9 +722,8 @@ it.each([false, true])(
 			'user',
 			'password',
 		)
-		const done = sync ? undefined : completed(xhr)
-		xhr.send()
-		await done
+
+		await send(xhr, sync)
 
 		expect(echo(xhr).headers['authorization']).toBe(
 			`Basic ${Buffer.from('user:password').toString('base64')}`,
@@ -738,10 +741,8 @@ it.each([false, true])('string/Document headers match UTF-8 encoding; sync=%s', 
 	for (const body of ['é', { nodeType: 9 } as Document]) {
 		xhr.open('POST', url + '/echo', !sync)
 		xhr.setRequestHeader('Content-Type', 'text/custom; charset="iso-8859-1"')
-		const done = sync ? undefined : completed(xhr)
 
-		xhr.send(body)
-		await done
+		await send(xhr, sync, body)
 
 		expect(echo(xhr).headers['content-type']).toBe('text/custom;charset=UTF-8')
 		expect(echo(xhr).body).toContain('é')
@@ -755,3 +756,6 @@ const withCredentials = (href: string): string => {
 
 	return result.href
 }
+
+const kindOf = (value: unknown): string =>
+	typeof value === 'object' && value !== null ? value.constructor.name : typeof value

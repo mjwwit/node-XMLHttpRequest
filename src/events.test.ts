@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { fireProgressEvent, ProgressEvent, RequestEventTarget } from './events.js'
+import { fireProgressEvent, ProgressEvent, RequestEventTarget } from '#lib/events.js'
 
 it('dispatches real events with target and progress fields', () => {
 	const target = new RequestEventTarget()

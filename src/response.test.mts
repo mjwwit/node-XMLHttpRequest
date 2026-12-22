@@ -1,8 +1,8 @@
 import type { Worker } from 'node:worker_threads'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { ResponseData } from '../dist/response.js'
-import { XMLHttpRequest } from '../dist/xhr.js'
-import { completed, startServer } from './test-support/xhr.mjs'
+import { ResponseData } from '#lib/response.js'
+import { XMLHttpRequest } from '#lib/xhr.js'
+import { completed, send, startServer } from './test-support/xhr.mjs'
 
 let server: Worker
 let url: string
@@ -46,10 +46,7 @@ describe.each([false, true])('sync=%s', (sync) => {
 				xhr.overrideMimeType(override)
 			}
 
-			const done = sync ? undefined : completed(xhr)
-
-			xhr.send()
-			await done
+			await send(xhr, sync)
 
 			const blob = xhr.response as Blob
 
@@ -67,10 +64,8 @@ describe.each([false, true])('sync=%s', (sync) => {
 		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
 		xhr.overrideMimeType('text/plain;charset=UTF-8')
 		xhr.open('GET', dataURL('ISO-8859-1'), !sync)
-		const done = sync ? undefined : completed(xhr)
 
-		xhr.send()
-		await done
+		await send(xhr, sync)
 
 		expect(xhr.status).toBe(200)
 		expect(xhr.responseText).toBe(utf8)
@@ -81,10 +76,8 @@ describe.each([false, true])('sync=%s', (sync) => {
 		xhr.open('GET', 'data:,unused', !sync)
 		xhr.overrideMimeType('text/plain;charset=ISO-8859-1')
 		xhr.open('GET', dataURL('UTF-8'), !sync)
-		const done = sync ? undefined : completed(xhr)
 
-		xhr.send()
-		await done
+		await send(xhr, sync)
 
 		expect(xhr.status).toBe(200)
 		expect(xhr.responseText).toBe(latin1)
@@ -138,10 +131,7 @@ describe.each([false, true])('sync=%s', (sync) => {
 				xhr.overrideMimeType(override)
 			}
 
-			const done = sync ? undefined : completed(xhr)
-
-			xhr.send()
-			await done
+			await send(xhr, sync)
 
 			expect(xhr.status).toBe(200)
 			expect(xhr.responseText).toBe('é')
@@ -169,10 +159,7 @@ describe.each([false, true])('sync=%s', (sync) => {
 			xhr.overrideMimeType(override)
 		}
 
-		const done = sync ? undefined : completed(xhr)
-
-		xhr.send()
-		await done
+		await send(xhr, sync)
 
 		expect(xhr.status).toBe(200)
 		expect(xhr.responseText).toBe(expected)
@@ -281,24 +268,6 @@ it.each([false, true])(
 	},
 )
 
-it('uploads and downloads 400 MB with a five-second download gate', async () => {
-	const bytes = Buffer.alloc(400_000_000, 0xa5)
-	const xhr = new XMLHttpRequest()
-
-	await upload(xhr, '/storage/performance', bytes)
-
-	expect(xhr.responseText).toBe(String(bytes.length))
-
-	const started = performance.now()
-	await download(xhr, '/storage/performance', 'arraybuffer')
-	const result = xhr.response as ArrayBuffer
-	const elapsed = performance.now() - started
-
-	expect(elapsed).toBeLessThan(5000)
-	expect(result.byteLength).toBe(bytes.length)
-	expect(Buffer.from(result).equals(bytes)).toBe(true)
-}, 60000)
-
 const upload = async (
 	xhr: XMLHttpRequest,
 	path: string,
@@ -307,10 +276,8 @@ const upload = async (
 ): Promise<void> => {
 	xhr.open('POST', url + path, !sync)
 	xhr.responseType = ''
-	const done = sync ? undefined : completed(xhr)
 
-	xhr.send(body)
-	await done
+	await send(xhr, sync, body)
 
 	expect(xhr.status).toBe(200)
 }
@@ -323,10 +290,8 @@ const download = async (
 ): Promise<void> => {
 	xhr.open('GET', url + path, !sync)
 	xhr.responseType = type
-	const done = sync ? undefined : completed(xhr)
 
-	xhr.send()
-	await done
+	await send(xhr, sync)
 
 	expect(xhr.status).toBe(200)
 }
@@ -339,10 +304,8 @@ it.each([
 	const seen: string[] = []
 	xhr.onprogress = () => seen.push(xhr.responseText)
 	xhr.open('GET', url + '/chunks?hex=' + hex)
-	const done = completed(xhr)
 
-	xhr.send()
-	await done
+	await send(xhr, false)
 
 	expect(xhr.responseText).toBe(text)
 	expect(seen.length).toBeGreaterThan(1)

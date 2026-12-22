@@ -1,5 +1,5 @@
-import type { Options } from '../../dist/options.js'
-import { XMLHttpRequest } from '../../dist/xhr.js'
+import type { Options } from '#lib/options.js'
+import { XMLHttpRequest } from '#lib/xhr.js'
 
 const syncPolicy = process.argv[2] as Options['syncPolicy'] | ''
 const warnings: { name: string; code: string | undefined }[] = []

@@ -1,4 +1,4 @@
-import { XMLHttpRequest } from '../../dist/xhr.js'
+import { XMLHttpRequest } from '#lib/xhr.js'
 
 const target = process.argv[2] ?? ''
 const responses: string[] = []

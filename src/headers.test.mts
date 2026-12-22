@@ -1,7 +1,7 @@
 import type { Worker } from 'node:worker_threads'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { XMLHttpRequest } from '../dist/xhr.js'
-import { completed, request, startServer } from './test-support/xhr.mjs'
+import { XMLHttpRequest } from '#lib/xhr.js'
+import { echo, request, send, startServer } from './test-support/xhr.mjs'
 
 let server: Worker
 let url: string
@@ -67,13 +67,11 @@ describe.each([false, true])('sync=%s', (sync) => {
 			xhr.setRequestHeader('user-agent', 'node-XMLHttpRequest-test')
 			xhr.setRequestHeader('content-type', 'text/plain')
 			xhr.setRequestHeader('Referer', 'http://github.com')
-			const done = sync ? undefined : completed(xhr)
 
-			xhr.send('Hello World')
-			await done
+			await send(xhr, sync, 'Hello World')
 
 			expect(xhr.status).toBe(200)
-			const { headers } = JSON.parse(xhr.responseText) as { headers: Record<string, string> }
+			const { headers } = echo(xhr)
 
 			expect(headers['x-test']).toBe('Foobar')
 			expect(headers['user-agent']).toBe('node-XMLHttpRequest-test')
@@ -89,10 +87,8 @@ describe.each([false, true])('sync=%s', (sync) => {
 		expect(xhr.getAllResponseHeaders()).toBe('')
 
 		xhr.open('GET', url + '/fixed-headers', !sync)
-		const done = sync ? undefined : completed(xhr)
 
-		xhr.send()
-		await done
+		await send(xhr, sync)
 
 		expect(xhr.getAllResponseHeaders()).toBe(
 			'connection: close\r\ncontent-length: 11\r\ncontent-type: text/plain\r\ndate: Thu, 30 Aug 2012 18:17:53 GMT\r\n',

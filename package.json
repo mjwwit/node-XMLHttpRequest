@@ -20,6 +20,12 @@
 	],
 	"main": "./dist/index.js",
 	"types": "./dist/index.d.ts",
+	"imports": {
+		"#lib/*": {
+			"types": "./src/*",
+			"default": "./dist/*"
+		}
+	},
 	"exports": {
 		".": {
 			"import": {
@@ -39,14 +45,16 @@
 		"lint": "oxlint --type-aware --deny-warnings",
 		"format": "oxfmt .",
 		"format:check": "oxfmt --check .",
-		"test": "pnpm build && vitest run",
+		"test": "vitest run",
+		"test:coverage": "vitest run --coverage",
 		"test:package": "node scripts/package.mts",
-		"check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm test:package",
+		"check": "pnpm lint && pnpm format:check && pnpm test && pnpm typecheck && pnpm test:package",
 		"prepack": "pnpm build"
 	},
 	"dependencies": {},
 	"devDependencies": {
 		"@types/node": "^24.19.2",
+		"@vitest/coverage-v8": "5.0.5",
 		"oxfmt": "0.74.0",
 		"oxlint": "1.89.0",
 		"oxlint-tsgolint": "7.0.2005",

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createServer as createSecureServer } from 'node:https'
-import type { AddressInfo } from 'node:net'
+import { createServer as createRawServer, type AddressInfo } from 'node:net'
 import { Readable } from 'node:stream'
 import { TLSSocket } from 'node:tls'
 import { parentPort } from 'node:worker_threads'
@@ -24,6 +24,11 @@ const handler = (req: IncomingMessage, res: ServerResponse): void => {
 		case '/upgrade':
 			res.writeHead(101, { connection: 'Upgrade', upgrade: 'websocket' })
 			res.flushHeaders()
+			return
+		case '/hang':
+			return
+		case '/status':
+			statusResponse(res, url)
 			return
 		case '/slow':
 			setTimeout(() => res.end('late'), 200)
@@ -165,7 +170,11 @@ const storeOrEcho = (req: IncomingMessage, res: ServerResponse, url: URL): void 
 			sockets.set(req.socket, ++socketCount)
 		}
 
-		res.writeHead(200, { 'content-type': 'application/json', 'x-method': req.method ?? '' })
+		res.writeHead(200, {
+			'content-type': 'application/json',
+			'x-method': req.method ?? '',
+			'x-request-content-type': req.headers['content-type'] ?? 'NO',
+		})
 		res.end(
 			JSON.stringify({
 				method: req.method,
@@ -202,6 +211,60 @@ const redirect = (res: ServerResponse, status: number, location: string): void =
 	res.writeHead(status, { location })
 	res.end()
 }
+
+/** Like WPT's `status.py`: `code`, `text`, `type` and percent-encoded `content` bytes from the query. */
+const statusResponse = (res: ServerResponse, url: URL): void => {
+	const query = new Map(
+		url.search
+			.slice(1)
+			.split('&')
+			.map((pair) => {
+				const [name = '', value = ''] = pair.split('=')
+				return [name, percentDecode(value)] as const
+			}),
+	)
+	const type = query.get('type')?.toString('latin1')
+
+	res.writeHead(
+		Number(query.get('code')?.toString() ?? 200),
+		query.get('text')?.toString('latin1') ?? 'OK',
+		type === undefined ? {} : { 'content-type': type },
+	)
+	res.end(query.get('content') ?? '')
+}
+
+const percentDecode = (value: string): Buffer =>
+	Buffer.from(
+		value.replace(/%([0-9a-f]{2})/gi, (_, hex: string) =>
+			String.fromCharCode(Number.parseInt(hex, 16)),
+		),
+		'latin1',
+	)
+
+/** WPT `.asis` responses, written byte for byte to the socket by the raw server. */
+const asisResponses: Record<string, string> = {
+	'/headers':
+		'HTTP/1.1 200 YAYAYAYA\r\nfoo-TEST: 1\r\nFOO-test: 2\r\n__Custom: token\r\nALSO-here: Mr. PB\r\newok: lego\r\n\r\n',
+	'/header-content-length': 'HTTP/1.0 200 NANANA\r\nCONTENT-LENGTH:  0\r\n\r\n',
+	'/header-content-length-twice':
+		'HTTP/1.0 200 NANANA\r\nCONTENT-LENGTH:  0\r\ncontent-length:\t 0\r\n\r\n',
+	'/headers-double-empty': 'HTTP/1.1 444 HI\r\ndouble-trouble:\r\ndouble-trouble:\r\n\r\n',
+	'/headers-basic': 'HTTP/1.1 280 HELLO\r\nfoo-test: 1\r\nfoo-test: 2\r\nfoo-test: 3\r\n\r\n',
+	'/headers-some-are-empty':
+		'HTTP/1.0 200 MEH\r\nHEYA:\t \r\nHEYA: \v\f\r\nHEYA: 1\t\r\nHEYA:\r\nHEYA:\t\r\nHEYA: \t2\r\n\r\n',
+	'/headers-www-authenticate':
+		'HTTP/1.1 280 HELLO\r\nwww-authenticate: 1\r\nwww-authenticate: 2\r\nwww-authenticate: 3, 4\r\n\r\n',
+}
+
+const rawServer = createRawServer((socket) => {
+	socket.once('data', (request: Buffer) => {
+		const path = /^\S+ (\S+)/.exec(request.toString('latin1'))?.[1] ?? ''
+		socket.end(
+			asisResponses[path] ?? 'HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n',
+			'latin1',
+		)
+	})
+})
 
 const encodedResponse = (res: ServerResponse, url: URL): void => {
 	const codings = url.searchParams.get('codings') ?? 'gzip'
@@ -256,12 +319,25 @@ const secure = createSecureServer(
 	},
 	handler,
 )
+const mismatched = createSecureServer(
+	{
+		key: readFileSync(new URL('./tls/other-key.pem', import.meta.url)),
+		cert: readFileSync(new URL('./tls/other-cert.pem', import.meta.url)),
+	},
+	handler,
+)
 
 await Promise.all(
-	[server, second, secure].map(
+	[server, second, secure, mismatched, rawServer].map(
 		(server) => new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve)),
 	),
 )
 
 otherURL = address(second, 'http')
-parentPort?.postMessage({ url: address(server, 'http'), tlsURL: address(secure, 'https') })
+parentPort?.postMessage({
+	url: address(server, 'http'),
+	otherURL,
+	tlsURL: address(secure, 'https'),
+	mismatchedTLSURL: address(mismatched, 'https'),
+	rawURL: `http://127.0.0.1:${(rawServer.address() as AddressInfo).port}`,
+})

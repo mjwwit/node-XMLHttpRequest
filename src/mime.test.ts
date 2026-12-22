@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
-import { decodeText } from './body.js'
-import { extractMime, parseMime, utf8ContentType } from './mime.js'
-import { ResponseData } from './response.js'
+import { decodeText } from '#lib/body.js'
+import { extractMime, parseMime, utf8ContentType } from '#lib/mime.js'
+import { ResponseData } from '#lib/response.js'
 
 it('parses quoted MIME parameters and rewrites existing charset only', () => {
 	expect(utf8ContentType('text/plain; charset="iso-8859-1"; x=ok')).toBe(

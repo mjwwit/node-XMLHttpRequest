@@ -5,7 +5,18 @@ import { transportOptions, type RequestData, type Result } from './transport.js'
 
 export type SyncReply = { ok: true; result: Result } | { ok: false; name: string; message: string }
 
-export const performSync = (data: RequestData, timeout: number): Result => {
+export interface WorkerLimits {
+	/** Milliseconds the worker may take to send its first heartbeat. */
+	startup: number
+	/** Milliseconds the worker may go without a heartbeat once started. */
+	stall: number
+}
+
+export const performSync = (
+	data: RequestData,
+	timeout: number,
+	limits: WorkerLimits = defaultWorkerLimits,
+): Result => {
 	const control = new Int32Array(new SharedArrayBuffer(8))
 	const channel = new MessageChannel()
 	let worker: Worker | undefined
@@ -17,7 +28,7 @@ export const performSync = (data: RequestData, timeout: number): Result => {
 			control,
 			channel.port2,
 		)
-		return awaitReply(control, channel.port1, timeout)
+		return awaitReply(control, channel.port1, timeout, limits)
 	} finally {
 		channel.port1.close()
 		channel.port2.close()
@@ -26,8 +37,7 @@ export const performSync = (data: RequestData, timeout: number): Result => {
 }
 
 const workerScript = join(__dirname, 'sync-worker.js')
-const startupTimeout = 5000
-const stallTimeout = 30000
+const defaultWorkerLimits: WorkerLimits = { startup: 5000, stall: 30000 }
 const pollInterval = 1000
 
 const startWorker = (
@@ -63,8 +73,10 @@ const awaitReply = (
 	control: Int32Array<SharedArrayBuffer>,
 	port: MessagePort,
 	timeout: number,
+	limits: WorkerLimits,
 ): Result => {
 	const startedAt = performance.now()
+	const poll = Math.min(pollInterval, limits.startup, limits.stall)
 	const deadline = timeout === 0 ? Infinity : startedAt + timeout
 	let heartbeat = 0
 	let aliveAt = startedAt
@@ -74,7 +86,7 @@ const awaitReply = (
 			throw new DOMException('Request timed out', 'TimeoutError')
 		}
 
-		Atomics.wait(control, 0, 0, Math.min(pollInterval, Math.max(0, deadline - performance.now())))
+		Atomics.wait(control, 0, 0, Math.min(poll, Math.max(0, deadline - performance.now())))
 		const current = Atomics.load(control, 1)
 
 		if (current !== heartbeat) {
@@ -82,11 +94,11 @@ const awaitReply = (
 			aliveAt = performance.now()
 		}
 
-		if (heartbeat === 0 && performance.now() - startedAt > startupTimeout) {
+		if (heartbeat === 0 && performance.now() - startedAt > limits.startup) {
 			throw new DOMException('Synchronous transport worker did not start', 'NetworkError')
 		}
 
-		if (performance.now() - aliveAt > stallTimeout) {
+		if (performance.now() - aliveAt > limits.stall) {
 			throw new DOMException('Synchronous transport worker stopped responding', 'NetworkError')
 		}
 	}

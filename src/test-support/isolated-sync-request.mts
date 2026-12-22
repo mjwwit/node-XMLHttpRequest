@@ -1,5 +1,5 @@
 import { parentPort, workerData } from 'node:worker_threads'
-import { XMLHttpRequest } from '../../dist/xhr.js'
+import { XMLHttpRequest } from '#lib/xhr.js'
 
 const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
 const events: string[] = []

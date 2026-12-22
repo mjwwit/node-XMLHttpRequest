@@ -74,13 +74,14 @@ Use Node 24+ and pnpm 12 (exact version pinned in `package.json`).
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm build
-pnpm typecheck
 pnpm lint
 pnpm format:check
 pnpm test
+pnpm typecheck
 pnpm test:package
 ```
+
+`pnpm test` builds `dist` before running Vitest, and again before each rerun in watch mode. Tests run the built CommonJS output, because the synchronous transport worker needs compiled JavaScript; they import it through the package's private `#lib/*` alias, which typechecks against `src`. `pnpm typecheck` needs a build because the example and the package export checks resolve the published types. `pnpm test:coverage` reports V8 coverage of the built code, mapped back to `src`, and enforces the thresholds in `vitest.config.mts`.
 
 Run the TypeScript example directly with Node after building the package:
 
@@ -95,7 +96,7 @@ Pass a URL as the first argument to try another endpoint, for example `node exam
 
 `pnpm test:package` runs `scripts/package.mts` directly with Node. It uses `pnpm pack` (including the `prepack` build), then runs and typechecks the fixtures from `scripts/fixtures/package` against the extracted package in a temporary consumer directory.
 
-`src/xhr.ts` owns the API and state transitions. Separate modules own events, headers, body conversion, response decoding, options, HTTP/resource transport and the synchronous worker bridge. Colocated Vitest tests include the coverage migrated from all 25 original compatibility test files, including the 400 MB transfer regression and its five-second download gate. Shared HTTP/TLS fixtures live in `src/test-support` and are excluded from production builds. Selected Web Platform Tests are adapted with provenance and license in [src/wpt.test.md](src/wpt.test.md). This is not a claim of complete WPT conformance.
+`src/xhr.ts` owns the API and state transitions. Separate modules own events, headers, body conversion, response decoding, options, HTTP/resource transport and the synchronous worker bridge. Colocated Vitest tests include the coverage migrated from all 25 original compatibility test files. Security regressions (credential stripping on redirects, TLS verification, header injection) live in `src/security.test.mts`. The 400 MB transfer regression and its five-second download gate run alone after all other tests, in `src/performance.test.mts`. Shared HTTP/TLS fixtures live in `src/test-support` and are excluded from production builds. Selected Web Platform Tests are adapted with provenance and license in [src/wpt.test.md](src/wpt.test.md). This is not a claim of complete WPT conformance.
 
 CI runs runtime tests on Linux, macOS and Windows with Node 24 and 26; static checks and packed-package checks run once on Linux.
 

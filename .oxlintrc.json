@@ -7,7 +7,13 @@
 		"typescript/no-explicit-any": "error",
 		"typescript/no-floating-promises": "error",
 		"typescript/no-misused-promises": "error",
-		"curly": ["error", "all"]
+		"curly": ["error", "all"],
+		"vitest/expect-expect": [
+			"error",
+			{
+				"assertFunctionNames": ["expect", "expectNetworkError"]
+			}
+		]
 	},
 	"ignorePatterns": ["dist/**", "types/**"]
 }
