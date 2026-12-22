@@ -16,5 +16,5 @@ xhr.onerror = () => {
 	process.exitCode = 1
 }
 
-xhr.open('GET', process.argv[2] ?? 'https://example.com')
+xhr.open('GET', process.argv[2] ?? 'data:text/plain,Hello%20from%20xmlhttprequest-ssl')
 xhr.send()

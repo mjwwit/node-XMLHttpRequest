@@ -1,0 +1,38 @@
+name: Bug report
+description: Something behaves differently from the XMLHttpRequest Standard or this package's documentation.
+labels: [bug]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: The smallest code that shows the problem. A `data:` URL or a tiny local server helps.
+      render: ts
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: xmlhttprequest-ssl version
+      placeholder: 5.0.0
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Node.js version and OS
+      placeholder: Node 24.12.0 on Ubuntu 24.04
+    validations:
+      required: true
+  - type: textarea
+    id: browser
+    attributes:
+      label: Browser or standard behavior
+      description: If relevant, what browsers do or what the standard says, with a link.

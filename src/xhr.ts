@@ -1,11 +1,11 @@
-import { getEventListeners } from 'node:events'
-import { extractBody } from './body.js'
 /**
  * API documentation adapted from TypeScript 7.0.2's lib.dom.d.ts.
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Documentation licensed under Apache-2.0; see licenses/TypeScript.txt.
  * Modified to describe this implementation's Node-specific APIs and behavior.
  */
+import { getEventListeners } from 'node:events'
+import { extractBody } from './body.js'
 import { fireProgressEvent, RequestEventTarget } from './events.js'
 import { forbiddenHeader, normalizeHeaderValue, toByteString, validateHeader } from './headers.js'
 import { parseMime } from './mime.js'
