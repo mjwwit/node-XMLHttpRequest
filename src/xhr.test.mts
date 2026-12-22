@@ -79,6 +79,35 @@ it('starts with DOM defaults and immutable constants', () => {
 	expect(Reflect.set(xhr, 'DONE', 12)).toBe(false)
 })
 
+it('ignores unknown responseType values, even when the state forbids changes', async () => {
+	const xhr = new XMLHttpRequest()
+	xhr.responseType = 'json'
+
+	for (const value of ['bogus', 'JSON', ' json', 'moz-chunked-text']) {
+		xhr.responseType = value as XMLHttpRequestResponseType
+	}
+	expect(xhr.responseType).toBe('json')
+
+	xhr.responseType = { toString: () => 'blob' } as unknown as XMLHttpRequestResponseType
+	expect(xhr.responseType).toBe('blob')
+	expect(() => {
+		xhr.responseType = Symbol('json') as unknown as XMLHttpRequestResponseType
+	}).toThrow(TypeError)
+
+	xhr.open('GET', 'data:,done')
+	const done = completed(xhr)
+	xhr.send()
+	await done
+
+	expect(() => {
+		xhr.responseType = 'bogus' as XMLHttpRequestResponseType
+	}).not.toThrow()
+	expect(() => {
+		xhr.responseType = 'text'
+	}).toThrow(expect.objectContaining({ name: 'InvalidStateError' }))
+	expect(xhr.responseType).toBe('blob')
+})
+
 it('validates methods, URLs, states and headers', () => {
 	const xhr = new XMLHttpRequest()
 
