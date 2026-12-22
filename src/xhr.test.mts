@@ -210,7 +210,7 @@ describe.each([false, true])('sync=%s', (sync) => {
 			'blob',
 		])
 		expect(results[4]?.headers['content-type']).toBe(
-			'application/x-www-form-urlencoded;charset=utf-8',
+			'application/x-www-form-urlencoded;charset=UTF-8',
 		)
 		expect(results[6]?.headers['content-type']).toMatch(/^multipart\/form-data; boundary=/)
 		expect(results[6]?.body).toContain('name="field"')
