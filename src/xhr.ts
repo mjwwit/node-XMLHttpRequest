@@ -5,29 +5,24 @@
  * Modified to describe this implementation's Node-specific APIs and behavior.
  */
 import { getEventListeners } from 'node:events'
-import { extractBody } from './body.js'
+import { convertBody, extractBody, type RequestBody } from './body.js'
 import { type EventHandler, fireProgressEvent, RequestEventTarget } from './events.js'
 import {
 	forbiddenHeader,
 	isForbiddenMethod,
+	isFramingHeader,
 	normalizeHeaderValue,
 	toByteString,
 	validateHeader,
 } from './headers.js'
-import { parseMime } from './mime.js'
 import { nullPrototypeObject } from './null-prototype.js'
 import { type NormalizedOptions, normalizeOptions, type Options } from './options.js'
 import { invalidState, ReadyState } from './ready-state.js'
 import { ResponseData } from './response.js'
 import { performSync } from './sync.js'
 import { maxTimerDelay } from './timers.js'
-import {
-	isHttpURL,
-	performRequest,
-	type RequestData,
-	type ResponseHead,
-	type Result,
-} from './transport.js'
+import { performRequest, type RequestData, type ResponseHead, type Result } from './transport.js'
+import { isHttpURL } from './url.js'
 
 /**
  * **`XMLHttpRequest`** (XHR) objects are used to interact with servers and retrieve data from a URL.
@@ -123,6 +118,7 @@ export class XMLHttpRequest extends RequestEventTarget<
 	#method = 'GET'
 	#url = ''
 	#headers: Record<string, string> = nullPrototypeObject()
+	#headerNames: Record<string, string> = nullPrototypeObject()
 	#controller: AbortController | undefined
 	#timer: ReturnType<typeof setTimeout> | undefined
 	#timeout = 0
@@ -316,6 +312,7 @@ export class XMLHttpRequest extends RequestEventTarget<
 		this.#url = parsedURL.href
 		this.#async = arguments.length < 3 ? true : Boolean(async)
 		this.#headers = nullPrototypeObject()
+		this.#headerNames = nullPrototypeObject()
 		this.#response.reset()
 		this.#sending = false
 
@@ -330,7 +327,7 @@ export class XMLHttpRequest extends RequestEventTarget<
 	/**
 	 * The XMLHttpRequest method **`setRequestHeader()`** sets the value of an HTTP request header. When using setRequestHeader(), you must call it after calling open(), but before calling send(). If this method is called several times with the same header, the values are merged into one single request header.
 	 *
-	 * Forbidden request headers are ignored unless `disableHeaderCheck` is enabled. Returns `undefined` in either case.
+	 * Forbidden request headers are ignored unless `disableHeaderCheck` is enabled; `Content-Length` and `Transfer-Encoding` always are. Returns `undefined` in either case.
 	 *
 	 * [MDN Reference](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/setRequestHeader)
 	 */
@@ -346,12 +343,16 @@ export class XMLHttpRequest extends RequestEventTarget<
 
 		value = normalizeHeaderValue(value)
 		validateHeader(name, value)
-		name = name.toLowerCase()
-		if (!this.#options.disableHeaderCheck && forbiddenHeader(name, value)) {
+		const key = name.toLowerCase()
+		if (
+			isFramingHeader(key) ||
+			(!this.#options.disableHeaderCheck && forbiddenHeader(key, value))
+		) {
 			return
 		}
 
-		this.#headers[name] = this.#headers[name] ? `${this.#headers[name]}, ${value}` : value
+		this.#headerNames[key] ??= name
+		this.#headers[key] = key in this.#headers ? `${this.#headers[key]}, ${value}` : value
 	}
 
 	/**
@@ -413,7 +414,7 @@ export class XMLHttpRequest extends RequestEventTarget<
 			throw invalidState()
 		}
 
-		this.#response.mimeOverride = parseMime(String(mime))?.toString() ?? 'application/octet-stream'
+		this.#response.overrideMime(String(mime))
 	}
 
 	/**
@@ -424,8 +425,9 @@ export class XMLHttpRequest extends RequestEventTarget<
 	 * [MDN Reference](https://developer.mozilla.org/docs/Web/API/XMLHttpRequest/send)
 	 */
 	send(body?: Document | XMLHttpRequestBodyInit | null): void {
+		const requestBody = convertBody(body)
 		this.#assertSendable()
-		const data = this.#requestData(body)
+		const data = this.#requestData(requestBody)
 		this.#sending = true
 
 		if (this.#async) {
@@ -467,11 +469,12 @@ export class XMLHttpRequest extends RequestEventTarget<
 		}
 	}
 
-	#requestData(body: Document | XMLHttpRequestBodyInit | null | undefined): RequestData {
+	#requestData(body: RequestBody): RequestData {
 		return {
 			url: this.#url,
 			method: this.#method,
 			headers: { ...this.#headers },
+			headerNames: { ...this.#headerNames },
 			body: extractBody(['GET', 'HEAD'].includes(this.#method) ? null : body, this.#options),
 			options: this.#options,
 		}
@@ -583,17 +586,7 @@ export class XMLHttpRequest extends RequestEventTarget<
 			result.bytes.byteLength,
 		)
 
-		if (this.#async && !this.#uploadComplete) {
-			this.#uploadComplete = true
-			this.#fireUpload('error')
-			if (!this.#isCurrent(generation)) {
-				return
-			}
-			this.#fireUpload('loadend')
-			if (!this.#isCurrent(generation)) {
-				return
-			}
-		}
+		this.#uploadComplete = true
 
 		const loaded = result.bytes.byteLength
 		const total = this.#total()
@@ -607,14 +600,12 @@ export class XMLHttpRequest extends RequestEventTarget<
 		this.#sending = false
 		this.#cancel()
 		this.#changeState(ReadyState.DONE)
-		if (!this.#isCurrentDone(generation)) {
+		if (generation !== this.#generation || this.#state !== ReadyState.DONE) {
 			return
 		}
 
 		fireProgressEvent(this, 'load', loaded, total)
-		if (this.#isCurrentDone(generation)) {
-			fireProgressEvent(this, 'loadend', loaded, total)
-		}
+		fireProgressEvent(this, 'loadend', loaded, total)
 	}
 
 	#fail(type: 'error' | 'abort' | 'timeout'): void {
@@ -640,11 +631,6 @@ export class XMLHttpRequest extends RequestEventTarget<
 	/** Whether the request that `generation` identifies is still the one being sent: no `open()` or `abort()` since. */
 	#isCurrent(generation: number): boolean {
 		return generation === this.#generation && this.#sending
-	}
-
-	/** Whether the request that `generation` identifies has completed and no listener has reopened or aborted it since. */
-	#isCurrentDone(generation: number): boolean {
-		return generation === this.#generation && this.#state === ReadyState.DONE
 	}
 
 	#fireUpload(type: string, loaded?: number, total?: number): void {

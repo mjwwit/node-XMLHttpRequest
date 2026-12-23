@@ -1,16 +1,13 @@
 import type { Options } from './options.js'
+import { trimCharacters } from './trim.js'
 
-export const decodeText = (
-	bytes: Buffer,
-	encoding: string,
-	options: Options,
-	final = true,
-): string => {
+/** Decodes complete text, with the `textDecoder` option if there is one. */
+export const decodeText = (bytes: Buffer, encoding: string, options: Options): string => {
 	if (typeof options.textDecoder === 'function') {
 		return options.textDecoder(bytes, encoding)
 	}
 
-	return textDecoderFor(bytes, encoding, final)?.decode(bytes, { stream: !final }) ?? ''
+	return textDecoderFor(bytes, encoding, true)?.decode(bytes) ?? ''
 }
 
 export type StreamDecoder = Pick<TextDecoder, 'decode'>
@@ -55,7 +52,7 @@ const replacementLabels = new Set([
 ])
 
 const isReplacementLabel = (label: string): boolean =>
-	replacementLabels.has(label.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '').toLowerCase())
+	replacementLabels.has(trimCharacters(label, '\t\n\f\r ').toLowerCase())
 
 /** The Encoding spec's replacement decoder: any input becomes a single U+FFFD. */
 class ReplacementDecoder implements StreamDecoder {

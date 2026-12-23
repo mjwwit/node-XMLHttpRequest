@@ -4,10 +4,11 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { noBody } from '#lib/body.js'
 import { normalizeOptions } from '#lib/options.js'
 import type { performSync as PerformSync } from '#lib/sync.js'
+import { XMLHttpRequest } from '#lib/xhr.js'
 import { startServer } from './test-support/xhr.mjs'
 
 const isolatedTransport = (): { directory: string; run: typeof PerformSync } => {
@@ -27,7 +28,14 @@ it('reports transport module startup failures through shared reply', () => {
 
 		expect(() =>
 			run(
-				{ url: 'data:,x', method: 'GET', headers: {}, body: noBody, options: normalizeOptions({}) },
+				{
+					url: 'data:,x',
+					method: 'GET',
+					headers: {},
+					headerNames: {},
+					body: noBody,
+					options: normalizeOptions({}),
+				},
 				0,
 			),
 		).toThrow(expect.objectContaining({ name: 'NetworkError' }))
@@ -45,7 +53,14 @@ it('reports a worker that exits after starting without waiting for the stall lim
 
 		expect(() =>
 			run(
-				{ url: 'data:,x', method: 'GET', headers: {}, body: noBody, options: normalizeOptions({}) },
+				{
+					url: 'data:,x',
+					method: 'GET',
+					headers: {},
+					headerNames: {},
+					body: noBody,
+					options: normalizeOptions({}),
+				},
 				0,
 			),
 		).toThrow(
@@ -68,7 +83,14 @@ it('fails fast when the worker script is missing', () => {
 
 		expect(() =>
 			run(
-				{ url: 'data:,x', method: 'GET', headers: {}, body: noBody, options: normalizeOptions({}) },
+				{
+					url: 'data:,x',
+					method: 'GET',
+					headers: {},
+					headerNames: {},
+					body: noBody,
+					options: normalizeOptions({}),
+				},
 				0,
 			),
 		).toThrow(
@@ -97,17 +119,53 @@ it.each([
 
 		expect(() =>
 			run(
-				{ url: 'data:,x', method: 'GET', headers: {}, body: noBody, options: normalizeOptions({}) },
-				0,
 				{
-					startup: 200,
-					stall: 200,
+					url: 'data:,x',
+					method: 'GET',
+					headers: {},
+					headerNames: {},
+					body: noBody,
+					options: normalizeOptions({}),
 				},
+				0,
+				100,
 			),
 		).toThrow(expect.objectContaining({ name: 'NetworkError', message }))
 	} finally {
 		rmSync(directory, { recursive: true, force: true })
 	}
+})
+
+it('survives a pause of the whole process when the caller resumes before the worker', () => {
+	const now = performance.now.bind(performance)
+	const clock = vi.spyOn(performance, 'now')
+	const wait = vi.spyOn(Atomics, 'wait').mockImplementationOnce(() => {
+		clock.mockImplementation(() => now() + 60_000)
+		return 'timed-out'
+	})
+	const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
+	xhr.open('GET', 'data:,resumed', false)
+
+	try {
+		xhr.send()
+	} finally {
+		wait.mockRestore()
+		clock.mockRestore()
+	}
+
+	expect(xhr.responseText).toBe('resumed')
+})
+
+it('exposes the underlying error and its code as the cause', () => {
+	const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
+	xhr.open('GET', 'http://127.0.0.1:1/', false)
+
+	expect(() => xhr.send()).toThrow(
+		expect.objectContaining({
+			name: 'NetworkError',
+			cause: expect.objectContaining({ code: 'ECONNREFUSED' }),
+		}),
+	)
 })
 
 it('honors --use-env-proxy for async requests and in the sync transport worker', async () => {

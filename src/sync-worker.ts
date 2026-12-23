@@ -2,6 +2,7 @@ import { isMarkedAsUntransferable, workerData } from 'node:worker_threads'
 import {
 	ControlSlot,
 	heartbeatInterval,
+	type SyncFailure,
 	type SyncReply,
 	type WorkerInput,
 } from './sync-protocol.js'
@@ -33,11 +34,13 @@ const finish = (reply: SyncReply): void => {
 	port.close()
 }
 
-const failure = (error: unknown): Extract<SyncReply, { ok: false }> => {
+const failure = (error: unknown): SyncFailure => {
 	return {
 		ok: false,
 		name: 'NetworkError',
 		message: error instanceof Error ? error.message : String(error),
+		cause: error,
+		code: error instanceof Error && 'code' in error ? error.code : undefined,
 	}
 }
 

@@ -59,7 +59,7 @@ const metaEncoding = (markup: string): string | null => {
 		const tag = markup.slice(position, position + '<meta/'.length)
 
 		if (tag.startsWith('<!--')) {
-			position = endOf(markup, '-->', position + 2)
+			position = endOf(markup, '-->', position + '<!'.length)
 		} else if (/^<\/?[a-z]/i.test(tag)) {
 			const isMeta = /^<meta[\t\n\f\r /]/i.test(tag)
 			const nameEnd = isMeta ? position + '<meta'.length : tagNameEnd(markup, position)
@@ -98,24 +98,43 @@ interface TagAttributes {
 
 const readAttributes = (markup: string, start: number): TagAttributes => {
 	const attributes = new Map<string, string>()
-	const pattern = new RegExp(attributePattern, 'y')
-	pattern.lastIndex = start
-
 	let end = start
-	for (let match = pattern.exec(markup); match !== null; match = pattern.exec(markup)) {
-		const [, name = '', doubleQuoted, singleQuoted, unquoted] = match
-		if (!attributes.has(name.toLowerCase())) {
-			attributes.set(name.toLowerCase(), doubleQuoted ?? singleQuoted ?? unquoted ?? '')
+	for (let match = matchAt(attributePattern, markup, end); match;) {
+		const name = match.groups?.['name']?.toLowerCase() ?? ''
+		if (!attributes.has(name)) {
+			attributes.set(name, matchedValue(match.groups))
 		}
-		end = pattern.lastIndex
+		end += match[0].length
+		match = matchAt(attributePattern, markup, end)
 	}
 
 	return { attributes, closed: markup.includes('>', end), end: endOf(markup, '>', end) }
 }
 
-/** A name with an optional quoted or unquoted value. A quote that never closes runs to the end of the markup. */
-const attributePattern =
-	/[\t\n\f\r /]*([^\t\n\f\r />][^\t\n\f\r />=]*)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\t\n\f\r >"'][^\t\n\f\r >]*))?)?/
+const space = String.raw`[\t\n\f\r ]`
+const quoted = String.raw`"(?<double>[^"]*)(?:"|$)|'(?<single>[^']*)(?:'|$)`
+const attributeName = String.raw`(?<name>[^\t\n\f\r />][^\t\n\f\r />=]*)`
+const attributeValue = String.raw`${quoted}|(?<unquoted>[^\t\n\f\r >"'][^\t\n\f\r >]*)`
+
+/** A name with an optional value. A quote that never closes runs to the end of the markup. */
+const attributePattern = new RegExp(
+	`(?:${space}|/)*${attributeName}(?:${space}*=${space}*(?:${attributeValue})?)?`,
+	'y',
+)
+
+const matchAt = (pattern: RegExp, text: string, position: number): RegExpExecArray | null => {
+	pattern.lastIndex = position
+	return pattern.exec(text)
+}
+
+/** The value of `charset=…` within a `content` attribute. */
+const contentCharsetPattern = new RegExp(
+	`charset${space}*=${space}*(?:"(?<double>[^"]*)"|'(?<single>[^']*)'|(?<unquoted>[^\\t\\n\\f\\r ;"'][^\\t\\n\\f\\r ;]*))`,
+	'i',
+)
+
+const matchedValue = (groups: Record<string, string | undefined> = {}): string =>
+	groups['double'] ?? groups['single'] ?? groups['unquoted'] ?? ''
 
 const encodingFromMeta = (attributes: Map<string, string>): string | null => {
 	const charset = attributes.get('charset')
@@ -127,11 +146,9 @@ const encodingFromMeta = (attributes: Map<string, string>): string | null => {
 		return null
 	}
 
-	const [, doubleQuoted, singleQuoted, unquoted] =
-		/charset[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r ;"'][^\t\n\f\r ;]*))/i.exec(
-			attributes.get('content') ?? '',
-		) ?? []
-	return metaCharset(doubleQuoted ?? singleQuoted ?? unquoted ?? '')
+	return metaCharset(
+		matchedValue(contentCharsetPattern.exec(attributes.get('content') ?? '')?.groups),
+	)
 }
 
 const metaCharset = (label: string): string | null => {

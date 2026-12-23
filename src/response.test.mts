@@ -321,7 +321,14 @@ it('copies each body byte a bounded number of times when reading text while load
 	const chunks = 1000
 
 	try {
-		response.head = { url, status: 200, statusText: 'OK', headers: {}, expectedLength: 0 }
+		response.head = {
+			url,
+			status: 200,
+			statusText: 'OK',
+			headers: {},
+			expectedLength: 0,
+			nullBody: false,
+		}
 		for (let index = 0; index < chunks; index++) {
 			response.append(chunk)
 			response.text(3)
@@ -345,7 +352,14 @@ it('builds a Blob response from the received chunks without concatenating them f
 	const concat = vi.spyOn(Buffer, 'concat')
 
 	try {
-		response.head = { url, status: 200, statusText: 'OK', headers: {}, expectedLength: 0 }
+		response.head = {
+			url,
+			status: 200,
+			statusText: 'OK',
+			headers: {},
+			expectedLength: 0,
+			nullBody: false,
+		}
 		response.type = 'blob'
 		response.append(Buffer.from('Hello '))
 		response.append(Buffer.from('world!'))

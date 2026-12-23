@@ -1,27 +1,23 @@
-import { constants } from 'node:fs'
-import { open } from 'node:fs/promises'
 import { request as httpRequest, type ClientRequest, type IncomingMessage } from 'node:http'
-import { Agent as HttpsAgent, request as httpsRequest } from 'node:https'
-import { pipeline, Transform, type Readable } from 'node:stream'
+import { Agent as HttpsAgent, globalAgent, request as httpsRequest } from 'node:https'
+import { pipeline, type Readable } from 'node:stream'
 import { setImmediate as eventLoopTurn } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
-import {
-	constants as zlibConstants,
-	createBrotliDecompress,
-	createGunzip,
-	createInflate,
-	createInflateRaw,
-	createZstdDecompress,
-} from 'node:zlib'
 import { noBody, type ExtractedBody } from './body.js'
+import { decodedStream } from './content-coding.js'
 import { utf8ContentType } from './mime.js'
 import { nullPrototypeObject } from './null-prototype.js'
-import { tlsOptionKeys, type NormalizedOptions, type TLSOptionKey } from './options.js'
+import { pickOptions, tlsOptionKeys, type NormalizedOptions, type TLSOptionKey } from './options.js'
+import { readResource } from './resource.js'
+import { joinChunks, responseTooLarge } from './response-bytes.js'
+import { isHttpURL, responseURL, withoutCredentials } from './url.js'
 
 export interface RequestData {
 	url: string
 	method: string
+	/** Header values by lowercase name. */
 	headers: Record<string, string>
+	/** The names to send for `headers`, in the caller's case, by lowercase name. */
+	headerNames: Record<string, string>
 	body: ExtractedBody
 	options: TransportOptions
 }
@@ -36,6 +32,8 @@ export interface ResponseHead {
 	headers: Record<string, string>
 	/** Decoded body bytes to expect; 0 when unknown, including when a content coding is decoded. */
 	expectedLength: number
+	/** Whether the response has no body at all, as opposed to an empty one. */
+	nullBody: boolean
 }
 
 export interface Result extends ResponseHead {
@@ -49,7 +47,7 @@ interface Observer {
 	uploadDone?: (total: number) => void
 }
 
-interface Context {
+export interface RequestContext {
 	signal: AbortSignal
 	observer: Observer
 	redirects: number
@@ -63,7 +61,7 @@ export const performRequest = async (
 	const { body } = data
 
 	const headers = nullPrototypeObject<Record<string, string>>(defaultHeaders, data.headers)
-	if (body.contentType && !headers['content-type']) {
+	if (body.contentType && headers['content-type'] === undefined) {
 		headers['content-type'] = body.contentType
 	}
 
@@ -84,13 +82,9 @@ export const transportOptions = (options: TransportOptions): TransportOptions =>
 	return pickOptions(options, transportOptionKeys)
 }
 
-export const isHttpURL = (url: URL): boolean => {
-	return url.protocol === 'http:' || url.protocol === 'https:'
-}
-
 const defaultHeaders = { accept: '*/*', 'user-agent': 'node-XMLHttpRequest' }
 
-const requestURL = (data: RequestData, context: Context): Promise<Result> => {
+const requestURL = (data: RequestData, context: RequestContext): Promise<Result> => {
 	const url = new URL(data.url)
 
 	if (url.protocol === 'data:' || url.protocol === 'file:') {
@@ -104,27 +98,30 @@ const requestURL = (data: RequestData, context: Context): Promise<Result> => {
 	return requestHTTP(url, data, context)
 }
 
-const requestHTTP = (url: URL, data: RequestData, context: Context): Promise<Result> => {
-	const { method, headers, body, options } = data
-	const { signal, observer } = context
+const requestHTTP = (url: URL, data: RequestData, context: RequestContext): Promise<Result> => {
+	const { method, headers, headerNames, options } = data
 
 	return new Promise((resolve, reject) => {
 		const request = url.protocol === 'https:' ? httpsRequest : httpRequest
 		const req = request(
-			url,
-			{ ...tlsOptions(options), method, agent: options.agent, signal },
+			withoutCredentials(url),
+			{ ...tlsOptions(options), method, agent: options.agent, signal: context.signal },
 			(res) => {
 				res.on('error', reject)
-				resolve(handleResponse(res, url, data, context))
+				upload.responseReceived()
+				resolve(handleResponse(req, res, url, data, context))
 			},
 		)
 
 		preserveMethodCase(req, method)
 		for (const [name, value] of Object.entries(headers)) {
-			req.setHeader(name, value)
+			req.setHeader(headerNames[name] ?? name, value)
 		}
 		if (!req.hasHeader('accept-encoding')) {
 			req.setHeader('accept-encoding', acceptedEncodings(url, headers))
+		}
+		if (hasCredentials(url) && !req.hasHeader('authorization')) {
+			req.setHeader('authorization', basicAuthorization(url))
 		}
 
 		req.on('error', reject)
@@ -138,37 +135,105 @@ const requestHTTP = (url: URL, data: RequestData, context: Context): Promise<Res
 			}
 		})
 
-		const { content, length } = body
-		if (content === null) {
-			req.end()
-			return
-		}
-
-		const reportSent = (sent: number): void => {
-			if (sent < length && !signal.aborted) {
-				observer.uploadProgress?.(sent, length)
-			}
-		}
-		pipeline(uploadChunks(content, reportSent), req, (error) => {
-			if (!error && !signal.aborted) {
-				observer.uploadDone?.(length)
-			}
-		})
+		const upload = sendBody(req, data.body, context, reject)
 	})
 }
 
-/** Yields the body in chunks; the request asks for the next one once it has room, which counts the previous one as sent. The pause between chunks lets an early response, a timeout or other work through. */
+/** Node's own conversion throws on a `%` that isn't part of an escape; Fetch keeps it as is. */
+const basicAuthorization = ({ username, password }: URL): string => {
+	const credentials = Buffer.concat([
+		percentDecode(username),
+		Buffer.from(':'),
+		percentDecode(password),
+	])
+
+	return `Basic ${credentials.toString('base64')}`
+}
+
+const percentDecode = (value: string): Buffer => {
+	const decoded = value.replace(/%([0-9a-f]{2})/gi, (_escape, hex: string) =>
+		String.fromCharCode(Number.parseInt(hex, 16)),
+	)
+
+	return Buffer.from(decoded, 'latin1')
+}
+
+/** Node upper-cases the request option's method; XHR sends custom methods as given. */
+const preserveMethodCase = (req: ClientRequest, method: string): void => {
+	req.method = method
+}
+
+interface Upload {
+	/** Reports the upload as done if the server answered a complete body before Node reported it as sent. */
+	responseReceived: () => void
+}
+
+const sendBody = (
+	req: ClientRequest,
+	{ content, length }: ExtractedBody,
+	{ signal, observer }: RequestContext,
+	onError: (error: Error) => void,
+): Upload => {
+	if (content === null) {
+		req.end()
+		return { responseReceived: () => {} }
+	}
+
+	let written = 0
+	let done = false
+	const reportDone = (): void => {
+		if (!done && !signal.aborted) {
+			done = true
+			observer.uploadDone?.(length)
+		}
+	}
+	const onWrite = (total: number): void => {
+		written = total
+	}
+	const onSent = (sent: number): void => {
+		if (!done && !signal.aborted && !req.destroyed) {
+			observer.uploadProgress?.(sent, length)
+		}
+	}
+
+	pipeline(uploadChunks(content, length, onWrite, onSent), req, (error) => {
+		if (error) {
+			onError(error)
+		} else {
+			reportDone()
+		}
+	})
+
+	return {
+		responseReceived: () => {
+			if (written === length) {
+				reportDone()
+			}
+		},
+	}
+}
+
+/**
+ * Yields the body in chunks; the request asks for the next one once it has room, which counts the previous one as sent.
+ * The pause between chunks lets an early response, a timeout or other work through. There is none after the last chunk:
+ * the request must end before a response to the complete body is handled.
+ */
 async function* uploadChunks(
 	content: Uint8Array<ArrayBuffer> | Blob,
-	reportSent: (sent: number) => void,
+	length: number,
+	onWrite: (total: number) => void,
+	onSent: (total: number) => void,
 ): AsyncGenerator<Uint8Array> {
-	let sent = 0
+	let total = 0
 	for await (const bytes of content instanceof Blob ? content.stream() : [content]) {
 		for (const chunk of slices(bytes)) {
+			total += chunk.byteLength
+			onWrite(total)
 			yield chunk
-			await eventLoopTurn()
-			sent += chunk.byteLength
-			reportSent(sent)
+			if (total < length) {
+				await eventLoopTurn()
+				onSent(total)
+			}
 		}
 	}
 }
@@ -181,11 +246,6 @@ function* slices(bytes: Uint8Array<ArrayBuffer>): Generator<Uint8Array<ArrayBuff
 	}
 }
 
-/** Node upper-cases the request option's method; XHR sends custom methods as given. */
-const preserveMethodCase = (req: ClientRequest, method: string): void => {
-	req.method = method
-}
-
 const acceptedEncodings = (url: URL, headers: Record<string, string>): string => {
 	if (headers['range'] !== undefined) {
 		return 'identity'
@@ -194,56 +254,86 @@ const acceptedEncodings = (url: URL, headers: Record<string, string>): string =>
 	return url.protocol === 'https:' ? 'gzip, deflate, br, zstd' : 'gzip, deflate'
 }
 
-const handleResponse = (
+/** Async so that anything thrown here rejects the request instead of crashing the process from Node's callback. */
+const handleResponse = async (
+	req: ClientRequest,
 	res: IncomingMessage,
 	url: URL,
 	data: RequestData,
-	context: Context,
+	context: RequestContext,
 ): Promise<Result> => {
-	const status = res.statusCode ?? 0
-
-	if (status === 101) {
-		res.destroy()
-		return Promise.reject(new Error('Protocol upgrades are not supported'))
-	}
-
-	const locations = res.headersDistinct['location'] ?? []
-	if (
-		redirectStatuses.includes(status) &&
-		locations.length > 0 &&
-		data.options.followRedirects !== 'none'
-	) {
-		res.resume()
-		const [location] = locations
-		if (location === undefined || locations.length > 1) {
-			return Promise.reject(new Error('Multiple Location headers'))
+	try {
+		const status = res.statusCode ?? 0
+		if (status === 101) {
+			throw new Error('Protocol upgrades are not supported')
 		}
 
-		return followRedirect(location, status, url, data, context)
-	}
+		const locations = res.headersDistinct['location'] ?? []
+		if (
+			redirectStatuses.includes(status) &&
+			locations.length > 0 &&
+			data.options.followRedirects !== 'none'
+		) {
+			discardResponse(req, res)
+			return await followRedirect(locations, status, url, data, context)
+		}
 
-	const codings = contentCodings(res, data.method)
-	if (codings.length > maxContentCodings) {
+		return await receiveResponse(res, url, data, context)
+	} catch (error) {
 		res.destroy()
-		return Promise.reject(new Error('Too many content codings'))
+		throw error
 	}
+}
 
+const receiveResponse = async (
+	res: IncomingMessage,
+	url: URL,
+	data: RequestData,
+	{ observer }: RequestContext,
+): Promise<Result> => {
+	const status = res.statusCode ?? 0
 	const headers = joinHeaderValues(res.headersDistinct)
-	const stream = decodedStream(res, codings)
+	const nullBody = data.method === 'HEAD' || nullBodyStatuses.includes(status)
+	const stream = nullBody ? res : decodedStream(res)
 	const head: ResponseHead = {
 		url: responseURL(url),
 		status,
 		statusText: res.statusMessage ?? '',
 		headers,
 		expectedLength: stream === res ? Number(headers['content-length']) || 0 : 0,
+		nullBody,
 	}
 
-	context.observer.headers?.(head)
-
-	return readResponse(stream, res, data.options.maxResponseSize, context.observer).then(
-		(bytes) => ({ ...head, bytes }),
+	observer.headers?.(head)
+	const bytes = await readResponse(
+		stream,
+		res,
+		data.options.maxResponseSize,
+		nullBody ? {} : observer,
 	)
+
+	return { ...head, bytes: nullBody ? new Uint8Array() : bytes }
 }
+
+const nullBodyStatuses = [204, 205, 304]
+
+/** Drains a small rest so the connection can be reused, and drops the connection if there is more to send or receive. */
+const discardResponse = (req: ClientRequest, res: IncomingMessage): void => {
+	if (!req.writableFinished) {
+		req.destroy()
+		return
+	}
+
+	let discarded = 0
+	res.on('data', (chunk: Buffer) => {
+		discarded += chunk.byteLength
+		if (discarded > maxDiscardedBytes) {
+			res.destroy()
+		}
+	})
+}
+
+const maxDiscardedBytes = 64 * 1024
 
 const redirectStatuses = [301, 302, 303, 307, 308]
 
@@ -256,19 +346,23 @@ const joinHeaderValues = (headers: IncomingMessage['headersDistinct']): Record<s
 }
 
 const followRedirect = async (
-	location: string,
+	locations: string[],
 	status: number,
 	url: URL,
 	data: RequestData,
-	context: Context,
+	context: RequestContext,
 ): Promise<Result> => {
+	const [location] = locations
+	if (location === undefined || locations.length > 1) {
+		throw new Error('Multiple Location headers')
+	}
 	if (context.redirects >= data.options.maxRedirects) {
 		throw new Error('Too many redirects')
 	}
 
 	const next = redirectTarget(location, url, data.options.followRedirects)
 	const crossOrigin = next.origin !== url.origin
-	if (crossOrigin && agentHasClientCertificate(data.options.agent)) {
+	if (crossOrigin && next.protocol === 'https:' && mayHaveClientCertificate(data.options.agent)) {
 		throw new Error('Cross-origin redirect with a client certificate agent')
 	}
 
@@ -352,20 +446,42 @@ const withoutClientCertificate = (options: TransportOptions): TransportOptions =
 	return copy
 }
 
-/** Node merges an HTTPS agent's own options into every connection, so its certificate would reach any origin. */
-const agentHasClientCertificate = (agent: TransportOptions['agent']): boolean => {
+/**
+ * Node merges an HTTPS agent's own options into every connection, so its certificate would reach any origin.
+ * A `secureContext` can't be inspected, so it counts as having one.
+ */
+const mayHaveClientCertificate = (agent: TransportOptions['agent']): boolean => {
+	const effectiveAgent = agent ?? globalAgent
 	return (
-		agent instanceof HttpsAgent &&
-		clientCertificateKeys.some((key) => agent.options[key] !== undefined)
+		effectiveAgent instanceof HttpsAgent &&
+		agentCertificateKeys.some((key) => effectiveAgent.options[key] !== undefined)
 	)
 }
 
-const readResponse = (
+const agentCertificateKeys = [
+	...clientCertificateKeys,
+	'secureContext',
+	'clientCertEngine',
+	'privateKeyEngine',
+	'privateKeyIdentifier',
+] as const
+
+const readResponse = async (
 	stream: Readable,
 	response: IncomingMessage,
 	limit: number,
 	observer: Observer,
 ): Promise<Buffer<ArrayBuffer>> => {
+	const { chunks, size } = await collectChunks(stream, response, limit, observer)
+	return joinChunks(chunks, size)
+}
+
+const collectChunks = (
+	stream: Readable,
+	response: IncomingMessage,
+	limit: number,
+	observer: Observer,
+): Promise<{ chunks: Buffer<ArrayBuffer>[]; size: number }> => {
 	return new Promise((resolve, reject) => {
 		const chunks: Buffer<ArrayBuffer>[] = []
 		let size = 0
@@ -375,183 +491,15 @@ const readResponse = (
 			if (size > limit) {
 				stream.destroy()
 				response.destroy()
-				reject(new Error('Response exceeds maxResponseSize'))
+				reject(responseTooLarge())
 				return
 			}
 
 			chunks.push(chunk)
 			observer.chunk?.(chunk)
 		})
-		stream.on('end', () => resolve(joinChunks(chunks, size)))
+		stream.on('end', () => resolve({ chunks, size }))
 	})
-}
-
-/** Joins into a fresh, unpooled buffer that the sync worker can transfer instead of copy. */
-const joinChunks = (chunks: Buffer[], size: number): Buffer<ArrayBuffer> => {
-	const bytes = Buffer.alloc(size)
-	let offset = 0
-	for (const chunk of chunks) {
-		offset += chunk.copy(bytes, offset)
-	}
-
-	return bytes
-}
-
-/** Like undici, which caps chained codings because each one allocates a decompressor. */
-const maxContentCodings = 5
-
-const contentCodings = (response: IncomingMessage, method: string): string[] => {
-	if (method === 'HEAD' || [204, 304].includes(response.statusCode ?? 0)) {
-		return []
-	}
-
-	return (response.headers['content-encoding'] ?? '')
-		.split(',')
-		.map((coding) => coding.trim().toLowerCase())
-		.filter((coding) => coding !== '' && coding !== 'identity')
-}
-
-const decodedStream = (response: IncomingMessage, codings: readonly string[]): Readable => {
-	const factories = codings.map((coding) => contentDecoders.get(coding))
-
-	if (factories.length === 0 || !factories.every((factory) => factory !== undefined)) {
-		return response
-	}
-
-	const streams = factories.reverse().map((create) => create())
-	pipeline([response, ...streams], reportedByLastStream)
-
-	return streams.at(-1) ?? response
-}
-
-/** `pipeline` forwards a failure to the last stream, whose `error` event `readResponse` handles. */
-const reportedByLastStream = (): void => {}
-
-/** Flushing instead of finishing at the end accepts empty, truncated and trailing-newline bodies, as browsers do. */
-const zlibOptions = { finishFlush: zlibConstants.Z_SYNC_FLUSH }
-
-const contentDecoders = new Map<string, () => Transform>([
-	['gzip', () => createGunzip(zlibOptions)],
-	['x-gzip', () => createGunzip(zlibOptions)],
-	['deflate', () => createDeflateDecoder()],
-	['br', () => createBrotliDecompress({ finishFlush: zlibConstants.BROTLI_OPERATION_FLUSH })],
-	['zstd', () => createZstdDecompress({ finishFlush: zlibConstants.ZSTD_e_flush })],
-])
-
-/** Servers send `deflate` both zlib-wrapped, as specified, and raw; browsers accept either. */
-const createDeflateDecoder = (): Transform => {
-	let inflate: Transform | undefined
-
-	return new Transform({
-		transform(chunk: Buffer, _encoding, callback) {
-			inflate ??= startInflate(chunk, this)
-			inflate.write(chunk, callback)
-		},
-		flush(callback) {
-			if (!inflate) {
-				callback()
-				return
-			}
-			inflate.once('end', () => callback())
-			inflate.end()
-		},
-		destroy(error, callback) {
-			inflate?.destroy()
-			callback(error)
-		},
-	})
-}
-
-const startInflate = (firstChunk: Buffer, output: Transform): Transform => {
-	const inflate = hasZlibHeader(firstChunk)
-		? createInflate(zlibOptions)
-		: createInflateRaw(zlibOptions)
-	inflate.on('data', (bytes: Buffer) => output.push(bytes))
-	inflate.on('error', (error) => output.destroy(error))
-
-	return inflate
-}
-
-/** A zlib stream starts with a byte whose low nibble is 8, the deflate compression method. */
-const hasZlibHeader = (chunk: Buffer): boolean => ((chunk[0] ?? 0) & 0x0f) === 8
-
-const readResource = async (url: URL, data: RequestData, context: Context): Promise<Result> => {
-	let bytes: Uint8Array<ArrayBuffer>
-	let contentType = ''
-
-	if (url.protocol === 'file:') {
-		bytes = await readLocalFile(url, data, context.signal)
-	} else {
-		const response = await fetch(url, { signal: context.signal })
-		const body = await response.arrayBuffer()
-		bytes = data.method === 'HEAD' ? new Uint8Array() : new Uint8Array(body)
-		contentType = response.headers.get('content-type') ?? ''
-	}
-
-	context.signal.throwIfAborted()
-
-	if (bytes.byteLength > data.options.maxResponseSize) {
-		throw new Error('Response exceeds maxResponseSize')
-	}
-
-	const head: ResponseHead = {
-		url: responseURL(url),
-		status: 200,
-		statusText: 'OK',
-		headers: contentType ? { 'content-type': contentType } : {},
-		expectedLength: 0,
-	}
-
-	context.observer.headers?.(head)
-	if (bytes.length) {
-		context.observer.chunk?.(Buffer.from(bytes))
-	}
-
-	return { ...head, bytes }
-}
-
-const readLocalFile = async (
-	url: URL,
-	data: RequestData,
-	signal: AbortSignal,
-): Promise<Uint8Array<ArrayBuffer>> => {
-	if (!data.options.allowFileSystemResources) {
-		throw new Error(`Not allowed to load local resource: ${url.href}`)
-	}
-
-	if (data.method !== 'GET') {
-		throw new Error('XMLHttpRequest: Only GET method is supported')
-	}
-
-	if (url.hostname) {
-		throw new Error(`Not allowed to load remote file resource: ${url.href}`)
-	}
-
-	const file = await open(fileURLToPath(url), constants.O_RDONLY | nonBlocking)
-	try {
-		const stats = await file.stat()
-		if (!stats.isFile()) {
-			throw new Error(`Not a regular file: ${url.href}`)
-		}
-
-		if (stats.size > data.options.maxResponseSize) {
-			throw new Error('Response exceeds maxResponseSize')
-		}
-
-		return new Uint8Array(await file.readFile({ signal }))
-	} finally {
-		await file.close()
-	}
-}
-
-// Opens FIFOs without waiting for a writer; Windows has no O_NONBLOCK.
-const nonBlocking: number = constants.O_NONBLOCK ?? 0
-
-const responseURL = (url: URL): string => {
-	const result = new URL(url)
-	result.hash = ''
-
-	return result.href
 }
 
 const transportOptionKeys = [
@@ -568,13 +516,4 @@ type TransportOptionKey = (typeof transportOptionKeys)[number]
 
 const tlsOptions = (options: TransportOptions): Pick<TransportOptions, TLSOptionKey> => {
 	return pickOptions(options, tlsOptionKeys)
-}
-
-const pickOptions = <Source extends object, Key extends keyof Source>(
-	options: Source,
-	keys: readonly Key[],
-): Pick<Source, Key> => {
-	return Object.fromEntries(
-		keys.filter((key) => Object.hasOwn(options, key)).map((key) => [key, options[key]]),
-	) as Pick<Source, Key>
 }

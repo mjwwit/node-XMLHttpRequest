@@ -10,6 +10,7 @@ const responseWith = (contentType: string, body: Buffer): ResponseData => {
 		statusText: '',
 		headers: contentType === '' ? {} : { 'content-type': contentType },
 		expectedLength: 0,
+		nullBody: false,
 	}
 	response.append(body as Buffer<ArrayBuffer>)
 

@@ -1,20 +1,19 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { MessageChannel, receiveMessageOnPort, Worker, type MessagePort } from 'node:worker_threads'
-import { ControlSlot, createControl, type SyncReply, type WorkerInput } from './sync-protocol.js'
+import {
+	ControlSlot,
+	createControl,
+	type SyncFailure,
+	type SyncReply,
+	type WorkerInput,
+} from './sync-protocol.js'
 import { transportOptions, type RequestData, type Result } from './transport.js'
-
-export interface WorkerLimits {
-	/** Milliseconds the worker may take to send its first heartbeat. */
-	startup: number
-	/** Milliseconds the worker may go without a heartbeat once started. */
-	stall: number
-}
 
 export const performSync = (
 	data: RequestData,
 	timeout: number,
-	limits: WorkerLimits = defaultWorkerLimits,
+	pollInterval = defaultPollInterval,
 ): Result => {
 	const control = createControl()
 	const channel = new MessageChannel()
@@ -27,7 +26,7 @@ export const performSync = (
 			control,
 			channel.port2,
 		)
-		return awaitReply(control, channel.port1, timeout, limits)
+		return awaitReply(control, channel.port1, timeout, pollInterval)
 	} finally {
 		channel.port1.close()
 		channel.port2.close()
@@ -36,8 +35,10 @@ export const performSync = (
 }
 
 const workerScript = join(__dirname, 'sync-worker.js')
-const defaultWorkerLimits: WorkerLimits = { startup: 5000, stall: 5000 }
-const pollInterval = 1000
+const defaultPollInterval = 1000
+
+/** Consecutive polls without a heartbeat before the worker counts as failed. Unlike elapsed time, this stays correct when the whole process was paused. */
+const maxMissedPolls = 5
 
 const startWorker = (
 	data: RequestData,
@@ -59,9 +60,10 @@ const startWorker = (
 
 		return worker
 	} catch (error) {
-		throw new DOMException(
+		throw exceptionWithCause(
 			`Synchronous transport worker failed to start: ${error instanceof Error ? error.message : String(error)}`,
 			'NetworkError',
+			error,
 		)
 	}
 }
@@ -70,39 +72,29 @@ const awaitReply = (
 	control: Int32Array<SharedArrayBuffer>,
 	port: MessagePort,
 	timeout: number,
-	limits: WorkerLimits,
+	pollInterval: number,
 ): Result => {
-	const startedAt = performance.now()
-	const poll = Math.min(pollInterval, limits.startup, limits.stall)
-	const deadline = timeout === 0 ? Infinity : startedAt + timeout
+	const deadline = timeout === 0 ? Infinity : performance.now() + timeout
 	let heartbeat = 0
-	let aliveAt = startedAt
+	let missedPolls = 0
 
 	while (Atomics.load(control, ControlSlot.DONE) === 0) {
 		if (performance.now() >= deadline) {
 			throw new DOMException('Request timed out', 'TimeoutError')
 		}
+		if (missedPolls === maxMissedPolls) {
+			throw new DOMException(
+				`Synchronous transport worker ${heartbeat === 0 ? 'did not start' : 'stopped responding'}`,
+				'NetworkError',
+			)
+		}
 
-		Atomics.wait(
-			control,
-			ControlSlot.DONE,
-			0,
-			Math.min(poll, Math.max(0, deadline - performance.now())),
-		)
+		const remaining = Math.max(0, deadline - performance.now())
+		Atomics.wait(control, ControlSlot.DONE, 0, Math.min(pollInterval, remaining))
+
 		const current = Atomics.load(control, ControlSlot.HEARTBEAT)
-
-		if (current !== heartbeat) {
-			heartbeat = current
-			aliveAt = performance.now()
-		}
-
-		if (heartbeat === 0 && performance.now() - startedAt > limits.startup) {
-			throw new DOMException('Synchronous transport worker did not start', 'NetworkError')
-		}
-
-		if (performance.now() - aliveAt > limits.stall) {
-			throw new DOMException('Synchronous transport worker stopped responding', 'NetworkError')
-		}
+		missedPolls = current === heartbeat ? missedPolls + 1 : 0
+		heartbeat = current
 	}
 
 	const packet: { message: SyncReply } | undefined = receiveMessageOnPort(port)
@@ -112,10 +104,23 @@ const awaitReply = (
 	}
 
 	if (!packet.message.ok) {
-		throw new DOMException(packet.message.message, packet.message.name)
+		throw failureException(packet.message)
 	}
 
 	return packet.message.result
+}
+
+const failureException = ({ name, message, cause, code }: SyncFailure): DOMException => {
+	if (cause instanceof Error && code !== undefined) {
+		Object.assign(cause, { code })
+	}
+
+	return exceptionWithCause(message, name, cause)
+}
+
+/** TypeScript's DOM types lack the options argument that Node's `DOMException` accepts. */
+const exceptionWithCause = (message: string, name: string, cause: unknown): DOMException => {
+	return new DOMException(message, { name, cause } as unknown as string)
 }
 
 /** Worker failures surface as a missing heartbeat or reply, which `awaitReply` reports. */

@@ -1,5 +1,6 @@
 import { validateHeaderName, validateHeaderValue } from 'node:http'
 import { nullPrototypeObject } from './null-prototype.js'
+import { trimCharacters } from './trim.js'
 
 export const toByteString = (value: string): string => {
 	const string = `${value}`
@@ -11,7 +12,7 @@ export const toByteString = (value: string): string => {
 }
 
 export const normalizeHeaderValue = (value: string): string => {
-	return value.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '')
+	return trimCharacters(value, '\t\n\r ')
 }
 
 export const validateHeader = (name: string, value: string): void => {
@@ -55,6 +56,11 @@ export const forbiddenHeader = (name: string, value: string): boolean => {
 		(['x-http-method', 'x-http-method-override', 'x-method-override'].includes(name) &&
 			value.split(',').some((method) => isForbiddenMethod(method.trim())))
 	)
+}
+
+/** Headers that delimit the body. A wrong value would corrupt the next request on the connection, so only the transport sets them. */
+export const isFramingHeader = (name: string): boolean => {
+	return name === 'content-length' || name === 'transfer-encoding'
 }
 
 export const isForbiddenMethod = (method: string): boolean => {

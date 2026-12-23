@@ -15,10 +15,18 @@ export const noBody: ExtractedBody = Object.freeze({
 	forceUTF8: false,
 })
 
-export const extractBody = (
-	body: Document | XMLHttpRequestBodyInit | null | undefined,
-	options: Options,
-): ExtractedBody => {
+export type RequestBody = Document | XMLHttpRequestBodyInit | null | undefined
+
+/** Converts `send()`'s argument as Web IDL does: before anything else, and to a string if it is no other body type. */
+export const convertBody = (body: unknown): RequestBody => {
+	if (isSharedMemory(body)) {
+		throw new TypeError('A request body cannot use a SharedArrayBuffer')
+	}
+
+	return isBodyObject(body) || body == null ? body : coerceToString(body)
+}
+
+export const extractBody = (body: RequestBody, options: Options): ExtractedBody => {
 	if (body == null) {
 		return noBody
 	}
@@ -47,21 +55,35 @@ export const extractBody = (
 		return bytesBody(new Uint8Array(new Uint8Array(body.buffer, body.byteOffset, body.byteLength)))
 	}
 
-	if (typeof body === 'object' && 'nodeType' in body && body.nodeType === 9) {
-		if (!options.documentSerializer) {
-			throw new TypeError('send(Document) requires documentSerializer')
-		}
-
-		const contentType =
-			body.contentType === 'text/html' ? 'text/html;charset=UTF-8' : 'application/xml;charset=UTF-8'
-		return utf8Text(options.documentSerializer(body), contentType, true)
+	if (!options.documentSerializer) {
+		throw new TypeError('send(Document) requires documentSerializer')
 	}
 
-	return utf8Text(coerceToString(body), 'text/plain;charset=UTF-8', true)
+	const contentType =
+		body.contentType === 'text/html' ? 'text/html;charset=UTF-8' : 'application/xml;charset=UTF-8'
+	return utf8Text(options.documentSerializer(body), contentType, true)
 }
 
-/** Other values become strings, as WebIDL converts arguments that match no other body type. */
 const coerceToString = (value: unknown): string => String(value)
+
+const isSharedMemory = (body: unknown): boolean => {
+	return (ArrayBuffer.isView(body) ? body.buffer : body) instanceof SharedArrayBuffer
+}
+
+const isBodyObject = (body: unknown): body is Exclude<RequestBody, string | null | undefined> => {
+	return (
+		body instanceof Blob ||
+		body instanceof FormData ||
+		body instanceof URLSearchParams ||
+		body instanceof ArrayBuffer ||
+		ArrayBuffer.isView(body) ||
+		isDocument(body)
+	)
+}
+
+const isDocument = (body: unknown): body is Document => {
+	return typeof body === 'object' && body !== null && 'nodeType' in body && body.nodeType === 9
+}
 
 /** Encodes like `new Response(form)`, but keeps file entries as lazy Blob parts instead of reading them into memory. */
 const multipartBody = (form: FormData): Blob => {

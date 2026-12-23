@@ -6,7 +6,6 @@ import { nullPrototypeObject } from './null-prototype.js'
  * Custom `agent` instances are supported only for asynchronous requests.
  * Parser, serializer and decoder hooks run on the calling thread, including for synchronous requests.
  */
-
 export interface Options extends Pick<RequestOptions, TLSOptionKey | 'agent'> {
 	/** Unrefs request sockets and timeout timers so they do not keep the process alive. Defaults to `false`. */
 	autoUnref?: boolean
@@ -29,7 +28,7 @@ export interface Options extends Pick<RequestOptions, TLSOptionKey | 'agent'> {
 	/** `"warn"` allows synchronous requests and emits one `DeprecationWarning` (code `XHR_SYNC`) per process; `"enabled"` allows them silently; `"disabled"` rejects them. Defaults to `"warn"`. */
 	syncPolicy?: 'warn' | 'enabled' | 'disabled'
 
-	/** Allows otherwise forbidden request headers. Defaults to `false`. */
+	/** Allows otherwise forbidden request headers, except `Content-Length` and `Transfer-Encoding`. Defaults to `false`. */
 	disableHeaderCheck?: boolean
 
 	/** Base URL for relative request URLs; does not establish a browser security origin. */
@@ -93,6 +92,16 @@ export const normalizeOptions = (options: Options): NormalizedOptions => {
 	}
 
 	return result
+}
+
+/** Copies the own properties of `options` that `keys` lists. */
+export const pickOptions = <Source extends object, Key extends keyof Source>(
+	options: Source,
+	keys: readonly Key[],
+): Pick<Source, Key> => {
+	return Object.fromEntries(
+		keys.filter((key) => Object.hasOwn(options, key)).map((key) => [key, options[key]]),
+	) as Pick<Source, Key>
 }
 
 const defaults = {
