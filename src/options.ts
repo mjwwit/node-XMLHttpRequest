@@ -59,37 +59,23 @@ export const tlsOptionKeys = [
 
 export type TLSOptionKey = (typeof tlsOptionKeys)[number]
 
+/** Applies the defaults. Throws a `TypeError` for an invalid value, so that a mistake never disables a protection. */
 export const normalizeOptions = (options: Options): NormalizedOptions => {
-	const result = nullPrototypeObject<NormalizedOptions>(defaults)
-	for (const key of optionKeys) {
-		if (Object.hasOwn(options, key)) {
-			Object.defineProperty(result, key, {
-				value: options[key],
-				writable: true,
-				enumerable: true,
-				configurable: true,
-			})
+	const given = pickOptions(options, optionKeys)
+	for (const [key, { isValid, expected }] of Object.entries(validators)) {
+		const value: unknown = given[key as keyof typeof validators]
+		if (value !== undefined && !isValid(value)) {
+			throw new TypeError(`Invalid option ${key}: expected ${expected}`)
 		}
 	}
 
+	const result = nullPrototypeObject<NormalizedOptions>(defaults, given)
 	result.rejectUnauthorized ??= defaults.rejectUnauthorized
 	result.allowFileSystemResources ??= defaults.allowFileSystemResources
-
-	if (!syncPolicies.includes(result.syncPolicy)) {
-		result.syncPolicy = defaults.syncPolicy
-	}
-
-	if (!redirectPolicies.includes(result.followRedirects)) {
-		result.followRedirects = defaults.followRedirects
-	}
-
-	if (!isNonNegativeSafeInteger(result.maxRedirects)) {
-		result.maxRedirects = defaults.maxRedirects
-	}
-
-	if (!isNonNegativeNumber(result.maxResponseSize)) {
-		result.maxResponseSize = defaults.maxResponseSize
-	}
+	result.followRedirects ??= defaults.followRedirects
+	result.maxRedirects ??= defaults.maxRedirects
+	result.maxResponseSize ??= defaults.maxResponseSize
+	result.syncPolicy ??= defaults.syncPolicy
 
 	return result
 }
@@ -113,17 +99,6 @@ const defaults = {
 	syncPolicy: 'warn',
 } as const satisfies Options
 
-const syncPolicies: readonly unknown[] = [
-	'warn',
-	'enabled',
-	'disabled',
-] satisfies Options['syncPolicy'][]
-const redirectPolicies: readonly unknown[] = [
-	'all',
-	'no-downgrade',
-	'none',
-] satisfies Options['followRedirects'][]
-
 const optionKeys = [
 	...tlsOptionKeys,
 	'agent',
@@ -140,10 +115,34 @@ const optionKeys = [
 	'textDecoder',
 ] as const satisfies readonly (keyof Options)[]
 
-const isNonNegativeSafeInteger = (value: unknown): value is number => {
-	return isNonNegativeNumber(value) && Number.isSafeInteger(value)
+interface Validator {
+	isValid: (value: unknown) => boolean
+	expected: string
 }
 
-const isNonNegativeNumber = (value: unknown): value is number => {
-	return typeof value === 'number' && value >= 0
+const oneOf = <Value extends string>(...values: Value[]): Validator => ({
+	isValid: (value) => (values as unknown[]).includes(value),
+	expected: values.map((value) => `"${value}"`).join(', '),
+})
+
+const optionalBoolean: Validator = {
+	isValid: (value) => value === null || typeof value === 'boolean',
+	expected: 'a boolean',
 }
+
+const validators = {
+	rejectUnauthorized: optionalBoolean,
+	allowFileSystemResources: optionalBoolean,
+	disableHeaderCheck: optionalBoolean,
+	autoUnref: optionalBoolean,
+	followRedirects: oneOf<NormalizedOptions['followRedirects']>('all', 'no-downgrade', 'none'),
+	syncPolicy: oneOf<NormalizedOptions['syncPolicy']>('warn', 'enabled', 'disabled'),
+	maxRedirects: {
+		isValid: (value) => Number.isSafeInteger(value) && Number(value) >= 0,
+		expected: 'a non-negative integer',
+	},
+	maxResponseSize: {
+		isValid: (value) => typeof value === 'number' && value >= 0,
+		expected: 'a non-negative number',
+	},
+} satisfies Partial<Record<keyof Options, Validator>>
