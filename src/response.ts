@@ -1,10 +1,16 @@
 import type { MIMEType } from 'node:util'
+import {
+	declarationLimit,
+	htmlEncoding,
+	mayDeclareXmlEncoding,
+	xmlEncoding,
+} from './declared-encoding.js'
 import { responseHeaders } from './headers.js'
 import { extractMime, isHtmlMime, isXmlMime, parseMime } from './mime.js'
 import { nullPrototypeObject } from './null-prototype.js'
 import type { Options } from './options.js'
 import { invalidState, ReadyState } from './ready-state.js'
-import { decodeText, type StreamDecoder, textDecoderFor } from './text.js'
+import { decodeText, encodingFor, type StreamDecoder, textDecoderFor } from './text.js'
 import type { ResponseHead } from './transport.js'
 
 /** A response's head and body bytes, and the views of them that `responseType` selects. */
@@ -54,14 +60,6 @@ export class ResponseData {
 
 	get mime(): string {
 		return (this.#mimeOverride ?? this.#responseMime)?.toString() ?? 'text/xml'
-	}
-
-	get encoding(): string {
-		return (
-			this.#mimeOverride?.params.get('charset') ??
-			this.#responseMime?.params.get('charset') ??
-			'utf-8'
-		)
 	}
 
 	get size(): number {
@@ -126,7 +124,10 @@ export class ResponseData {
 		}
 
 		if (typeof this.#options.textDecoder === 'function') {
-			return decodeText(this.bytes, this.encoding, this.#options, state === ReadyState.DONE)
+			const encoding = this.#encoding(state === ReadyState.DONE)
+			return encoding === null
+				? ''
+				: decodeText(this.bytes, encoding, this.#options, state === ReadyState.DONE)
 		}
 
 		return this.#decodeNewText(state === ReadyState.DONE)
@@ -190,10 +191,34 @@ export class ResponseData {
 
 	#parseDocument(): Document | null {
 		try {
-			return this.#options.xmlParser?.(decodeText(this.bytes, this.encoding, this.#options)) ?? null
+			const encoding = this.#encoding(true) ?? 'utf-8'
+			return this.#options.xmlParser?.(decodeText(this.bytes, encoding, this.#options)) ?? null
 		} catch {
 			return null
 		}
+	}
+
+	/** The charset, else the encoding the document declares, else UTF-8; `null` while a declaration may be incomplete. */
+	#encoding(final: boolean): string | null {
+		const charset =
+			this.#mimeOverride?.params.get('charset') ?? this.#responseMime?.params.get('charset')
+		if (charset != null && encodingFor(charset) !== null) {
+			return charset
+		}
+
+		const mime = parseMime(this.mime)
+		if (mime !== null && isXmlMime(mime) && this.type !== 'text') {
+			const leadingBytes = this.#leadingBytes(declarationLimit)
+			return !final && mayDeclareXmlEncoding(leadingBytes)
+				? null
+				: (xmlEncoding(leadingBytes) ?? charset ?? 'utf-8')
+		}
+
+		if (mime !== null && isHtmlMime(mime) && this.type === 'document') {
+			return htmlEncoding(this.#leadingBytes(declarationLimit)) ?? charset ?? 'utf-8'
+		}
+
+		return charset ?? 'utf-8'
 	}
 
 	#decodeNewText(final: boolean): string {
@@ -201,7 +226,7 @@ export class ResponseData {
 			return this.#text
 		}
 
-		this.#textDecoder ??= textDecoderFor(this.#leadingBytes(), this.encoding, final)
+		this.#textDecoder ??= this.#startTextDecoder(final)
 		if (this.#textDecoder === null) {
 			return ''
 		}
@@ -219,14 +244,21 @@ export class ResponseData {
 		return this.#text
 	}
 
-	#leadingBytes(): Buffer {
+	#startTextDecoder(final: boolean): StreamDecoder | null {
+		const encoding = this.#encoding(final)
+		return encoding === null
+			? null
+			: textDecoderFor(this.#leadingBytes(byteOrderMarkLimit), encoding, final)
+	}
+
+	#leadingBytes(limit: number): Buffer {
 		const leading: Buffer[] = []
 		let length = 0
 		for (const chunk of this.#chunks) {
-			if (length >= 3) {
+			if (length >= limit) {
 				break
 			}
-			leading.push(chunk.subarray(0, 3 - length))
+			leading.push(chunk.subarray(0, limit - length))
 			length += leading.at(-1)?.length ?? 0
 		}
 
@@ -251,3 +283,5 @@ export class ResponseData {
 		this.#textComplete = false
 	}
 }
+
+const byteOrderMarkLimit = 3
