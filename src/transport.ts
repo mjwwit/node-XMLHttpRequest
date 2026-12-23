@@ -102,11 +102,26 @@ const requestHTTP = (url: URL, data: RequestData, context: RequestContext): Prom
 	const { method, headers, headerNames, options } = data
 
 	return new Promise((resolve, reject) => {
+		let settled = false
+		const onError = (error: Error): void => {
+			if (settled) {
+				return
+			}
+
+			settled = true
+			if (idempotentMethods.includes(method) && lostReusedConnection(req, error)) {
+				resolve(requestHTTP(url, data, context))
+			} else {
+				reject(error)
+			}
+		}
+
 		const request = url.protocol === 'https:' ? httpsRequest : httpRequest
 		const req = request(
 			withoutCredentials(url),
 			{ ...tlsOptions(options), method, agent: options.agent, signal: context.signal },
 			(res) => {
+				settled = true
 				res.on('error', reject)
 				upload.responseReceived()
 				resolve(handleResponse(req, res, url, data, context))
@@ -124,10 +139,10 @@ const requestHTTP = (url: URL, data: RequestData, context: RequestContext): Prom
 			req.setHeader('authorization', basicAuthorization(url))
 		}
 
-		req.on('error', reject)
+		req.on('error', onError)
 		req.on('upgrade', (_res, socket) => {
 			socket.destroy()
-			reject(new Error('Protocol upgrades are not supported'))
+			onError(new Error('Protocol upgrades are not supported'))
 		})
 		req.on('socket', (socket) => {
 			if (options.autoUnref) {
@@ -135,8 +150,15 @@ const requestHTTP = (url: URL, data: RequestData, context: RequestContext): Prom
 			}
 		})
 
-		const upload = sendBody(req, data.body, context, reject)
+		const upload = sendBody(req, data.body, context, onError)
 	})
+}
+
+const idempotentMethods = ['GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE']
+
+/** A server may close an idle connection just as a request is sent on it. That says nothing about the request itself. */
+const lostReusedConnection = (req: ClientRequest, error: NodeJS.ErrnoException): boolean => {
+	return req.reusedSocket && (error.code === 'ECONNRESET' || error.code === 'EPIPE')
 }
 
 /** Node's own conversion throws on a `%` that isn't part of an escape; Fetch keeps it as is. */

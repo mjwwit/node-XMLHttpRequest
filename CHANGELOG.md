@@ -12,6 +12,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Support for Node.js 24.14.1 to 24.22.2 and 25.8.2 to 26.13.0.
 
+### Fixed
+
+- `GET`, `HEAD`, `OPTIONS`, `PUT` and `DELETE` requests are sent again when the server drops a reused connection, instead of failing with a network error.
+- Upload progress no longer goes back when the body is sent again.
+
 ### Security
 
 - The supported Node.js versions no longer include those that can reuse an HTTPS connection opened with other TLS options, such as a different client certificate passphrase (CVE-2026-123877).

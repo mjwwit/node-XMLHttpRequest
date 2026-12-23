@@ -2,14 +2,15 @@ import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import { once } from 'node:events'
 import {
 	createServer,
+	globalAgent,
 	type IncomingMessage,
 	type RequestListener,
 	type ServerResponse,
 } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import type { AddressInfo, Socket } from 'node:net'
 import { afterEach, expect, it, vi } from 'vitest'
 import { XMLHttpRequest } from '#lib/xhr.js'
-import { expectNetworkError, recordEvents, send } from './test-support/xhr.mjs'
+import { eventTypes, expectNetworkError, recordEvents, send } from './test-support/xhr.mjs'
 
 const cleanups: (() => void)[] = []
 
@@ -331,4 +332,170 @@ it.runIf(process.platform === 'linux')('limits files that report a size of 0', a
 	xhr.open('GET', 'file:///proc/cpuinfo')
 
 	await expectNetworkError(xhr, false)
+})
+
+const reset = (socket: Socket): void => void socket.resetAndDestroy()
+const close = (socket: Socket): void => void socket.destroy()
+
+/** Drops a connection when a second request arrives on it, like a server whose keep-alive timeout has just expired. */
+const listenDroppingReusedConnections = async (
+	drop: (socket: Socket) => void,
+): Promise<{ url: string; received: string[]; bodies: number[] }> => {
+	const received: string[] = []
+	const bodies: number[] = []
+	const used = new WeakSet<Socket>()
+	const url = await listen((req, res) => {
+		received.push(`${req.method} ${req.url}`)
+		if (used.has(req.socket)) {
+			drop(req.socket)
+			return
+		}
+
+		used.add(req.socket)
+		let size = 0
+		req.on('data', (chunk: Buffer) => (size += chunk.length))
+		req.on('end', () => {
+			bodies.push(size)
+			res.end('ok')
+		})
+	})
+
+	return { url, received, bodies }
+}
+
+const openIdleConnections = async (url: string, count: number): Promise<void> => {
+	const requests = Array.from({ length: count }, async () => {
+		const xhr = new XMLHttpRequest()
+		xhr.open('GET', `${url}/first`)
+		await send(xhr, false)
+	})
+	await Promise.all(requests)
+
+	const { hostname: host, port } = new URL(url)
+	const name = globalAgent.getName({ host, port: Number(port) })
+	await vi.waitFor(() => expect(globalAgent.freeSockets[name]).toHaveLength(count))
+}
+
+it.each([
+	['GET', 'resets', reset],
+	['GET', 'closes', close],
+	['HEAD', 'resets', reset],
+	['OPTIONS', 'resets', reset],
+	['PUT', 'resets', reset],
+	['DELETE', 'resets', reset],
+])('retries %s when the server %s a reused connection', async (method, _, drop) => {
+	const { url, received } = await listenDroppingReusedConnections(drop)
+	await openIdleConnections(url, 1)
+	const xhr = new XMLHttpRequest()
+	const events = recordEvents(xhr)
+	xhr.open(method, `${url}/second`)
+
+	await send(xhr, false)
+
+	expect(received).toEqual(['GET /first', `${method} /second`, `${method} /second`])
+	expect(xhr.status).toBe(200)
+	expect(eventTypes(events)).toMatch(/^1 loadstart 2 (3 progress )?progress 4 load loadend$/)
+})
+
+it('retries until it gets a new connection when several idle connections are dropped', async () => {
+	const { url, received } = await listenDroppingReusedConnections(reset)
+	await openIdleConnections(url, 3)
+	const xhr = new XMLHttpRequest()
+	xhr.open('GET', `${url}/second`)
+
+	await send(xhr, false)
+
+	expect(xhr.responseText).toBe('ok')
+	expect(received.filter((request) => request === 'GET /second')).toHaveLength(4)
+})
+
+it('sends the whole body again when it retries an upload', async () => {
+	const body = Buffer.alloc(8 * 1024 * 1024)
+	const { url, bodies } = await listenDroppingReusedConnections(reset)
+	await openIdleConnections(url, 1)
+	const xhr = new XMLHttpRequest()
+	const loaded: number[] = []
+	const events: string[] = []
+	xhr.upload.addEventListener('progress', (event) => loaded.push(event.loaded))
+	for (const type of ['loadstart', 'load', 'error', 'loadend']) {
+		xhr.upload.addEventListener(type, () => events.push(type))
+	}
+	xhr.open('PUT', `${url}/second`)
+
+	await send(xhr, false, body)
+
+	expect(xhr.responseText).toBe('ok')
+	expect(bodies).toEqual([0, body.length])
+	expect(events).toEqual(['loadstart', 'load', 'loadend'])
+	expect(loaded).toEqual(loaded.toSorted((a, b) => a - b))
+})
+
+it.each(['POST', 'PATCH'])(
+	'does not repeat %s, which the server may have handled already',
+	async (method) => {
+		const { url, received } = await listenDroppingReusedConnections(reset)
+		await openIdleConnections(url, 1)
+		const xhr = new XMLHttpRequest()
+		xhr.open(method, `${url}/second`)
+
+		await expectNetworkError(xhr, false)
+
+		expect(received).toEqual(['GET /first', `${method} /second`])
+	},
+)
+
+it('does not retry when the server resets a new connection', async () => {
+	let requests = 0
+	const url = await listen((req) => {
+		requests++
+		req.socket.resetAndDestroy()
+	})
+	const xhr = new XMLHttpRequest()
+	xhr.open('GET', url)
+
+	await expectNetworkError(xhr, false)
+
+	expect(requests).toBe(1)
+})
+
+it('does not retry when a reused connection is lost during the response', async () => {
+	let requests = 0
+	const url = await listen((req, res) => {
+		requests++
+		if (req.url === '/first') {
+			res.end('ok')
+			return
+		}
+		res.writeHead(200, { 'content-length': '10' })
+		res.write('part', () => req.socket.destroy())
+	})
+	await openIdleConnections(url, 1)
+	const xhr = new XMLHttpRequest()
+	xhr.open('GET', `${url}/second`)
+
+	await expectNetworkError(xhr, false)
+
+	expect(requests).toBe(2)
+})
+
+it('does not retry a request that is aborted on a reused connection', async () => {
+	const paths: (string | undefined)[] = []
+	const xhr = new XMLHttpRequest()
+	const url = await listen((req, res) => {
+		paths.push(req.url)
+		if (req.url === '/second') {
+			xhr.abort()
+			return
+		}
+		res.end('ok')
+	})
+	await openIdleConnections(url, 1)
+	xhr.open('GET', `${url}/second`)
+	await send(xhr, false)
+	const next = new XMLHttpRequest()
+	next.open('GET', `${url}/third`)
+
+	await send(next, false)
+
+	expect(paths).toEqual(['/first', '/second', '/third'])
 })

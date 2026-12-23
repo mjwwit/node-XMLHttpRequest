@@ -179,6 +179,7 @@ Node-specific behavior:
 
 - `file:` URLs are off by default; see [Options](#options).
 - A custom `agent` serves one scheme, so a redirect between HTTP and HTTPS fails rather than bypassing it.
+- A request that fails because the server dropped a reused connection is sent again, but only for `GET`, `HEAD`, `OPTIONS`, `PUT` and `DELETE`. Other methods, such as `POST`, fail with a network error, because the server may have handled them already and [HTTP advises against repeating them](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2). Chromium and Firefox do repeat them. Pass `agent: false` to use a new connection for every request.
 - Synchronous requests run in a worker thread and support `timeout`; see [Synchronous requests](#synchronous-requests).
 
 ## Upgrading from 4.x
