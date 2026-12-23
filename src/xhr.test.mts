@@ -419,7 +419,7 @@ it.each([
 ])('streams %s uploads instead of reading them into memory', async (_type, toBody) => {
 	const directory = mkdtempSync(join(tmpdir(), 'xhr-upload-test-'))
 	const path = join(directory, 'upload.bin')
-	const size = 64 * 1024 * 1024
+	const size = 128 * 1024 * 1024
 	writeFileSync(path, new Uint8Array(size))
 
 	try {
@@ -523,6 +523,34 @@ it.each([
 	},
 )
 
+it.each(['abort', 'open'] as const)(
+	'fires no load or loadend when %s() is called at DONE after a successful response',
+	async (call) => {
+		const xhr = new XMLHttpRequest()
+		const events = recordEvents(xhr)
+		const done = new Promise<void>((resolve) => {
+			xhr.addEventListener('readystatechange', () => {
+				if (xhr.readyState === 4) {
+					if (call === 'abort') {
+						xhr.abort()
+					} else {
+						xhr.open('GET', url + '/text')
+					}
+					resolve()
+				}
+			})
+		})
+		xhr.open('GET', url + '/text')
+		xhr.send()
+
+		await done
+		await new Promise((resolve) => setTimeout(resolve, 50))
+
+		expect(events).not.toContainEqual(expect.stringMatching(/^(load|loadend)\b/))
+		expect(events.at(-1)).toBe(call === 'abort' ? 4 : 1)
+	},
+)
+
 it('reentrant open/send prevents stale request completion', async () => {
 	const xhr = new XMLHttpRequest()
 	let switched = false
@@ -539,6 +567,43 @@ it('reentrant open/send prevents stale request completion', async () => {
 	await send(xhr, false)
 
 	expect(xhr.responseText).toBe('new')
+})
+
+it.each([
+	['bytes', (bytes: Uint8Array<ArrayBuffer>) => bytes],
+	['a Blob', (bytes: Uint8Array<ArrayBuffer>) => new Blob([bytes])],
+])('reports increasing upload progress while sending %s', async (_, toBody) => {
+	const total = 1024 * 1024
+	const xhr = new XMLHttpRequest()
+	const sent: number[] = []
+	xhr.upload.onprogress = (event) => {
+		expect(event).toMatchObject({ total, lengthComputable: true })
+		sent.push(event.loaded)
+	}
+	xhr.open('POST', url + '/echo')
+
+	await send(xhr, false, toBody(new Uint8Array(total)))
+
+	expect(sent.length).toBeGreaterThan(2)
+	expect(sent).toEqual([...new Set(sent)].sort((a, b) => a - b))
+	expect(sent.at(-1)).toBe(total)
+})
+
+it('stops upload events when an upload progress listener aborts', async () => {
+	const xhr = new XMLHttpRequest()
+	xhr.open('POST', url + '/echo')
+	const events = recordEvents(xhr)
+	xhr.upload.addEventListener('progress', () => xhr.abort(), { once: true })
+
+	await send(xhr, false, new Uint8Array(1024 * 1024))
+
+	expect(events.slice(3)).toEqual([
+		4,
+		'upload.abort(0,0,false)',
+		'upload.loadend(0,0,false)',
+		'abort(0,0,false)',
+		'loadend(0,0,false)',
+	])
 })
 
 it('reports upload progress before upload load/loadend', async () => {
@@ -608,7 +673,7 @@ it('terminates an incomplete upload when the server responds early', async () =>
 	await send(xhr, false, Buffer.alloc(32 * 1024 * 1024))
 
 	expect(xhr.status).toBe(413)
-	expect(events).toEqual(['loadstart', 'error', 'loadend'])
+	expect(events.filter((type) => type !== 'progress')).toEqual(['loadstart', 'error', 'loadend'])
 })
 
 it('emits progress per chunk and a final progress before DONE, then load and loadend', async () => {

@@ -513,7 +513,8 @@ export class XMLHttpRequest extends RequestEventTarget<
 		void performRequest(data, controller.signal, {
 			headers: (head) => this.#onHeaders(generation, head),
 			chunk: (bytes) => this.#onChunk(generation, bytes),
-			upload: (loaded, total) => this.#onUploadDone(generation, loaded, total),
+			uploadProgress: (loaded, total) => this.#onUploadProgress(generation, loaded, total),
+			uploadDone: (total) => this.#onUploadDone(generation, total),
 		}).then(
 			(result) => {
 				if (this.#isCurrent(generation)) {
@@ -549,20 +550,26 @@ export class XMLHttpRequest extends RequestEventTarget<
 		}
 	}
 
-	#onUploadDone(generation: number, loaded: number, total: number): void {
+	#onUploadProgress(generation: number, loaded: number, total: number): void {
+		if (this.#isCurrent(generation) && !this.#uploadComplete) {
+			this.#fireUpload('progress', loaded, total)
+		}
+	}
+
+	#onUploadDone(generation: number, total: number): void {
 		if (!this.#isCurrent(generation) || this.#uploadComplete) {
 			return
 		}
 
-		this.#fireUpload('progress', loaded, total)
+		this.#fireUpload('progress', total, total)
 		if (!this.#isCurrent(generation)) {
 			return
 		}
 
 		this.#uploadComplete = true
-		this.#fireUpload('load', loaded, total)
+		this.#fireUpload('load', total, total)
 		if (this.#isCurrent(generation)) {
-			this.#fireUpload('loadend', loaded, total)
+			this.#fireUpload('loadend', total, total)
 		}
 	}
 

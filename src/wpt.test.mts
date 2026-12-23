@@ -195,7 +195,7 @@ describe('event-timeout-order', () => {
 
 		await send(xhr, false, largeBody())
 
-		expect(events).toEqual([
+		expect(events.filter((event) => !String(event).startsWith('upload.progress'))).toEqual([
 			1,
 			'loadstart(0,0,false)',
 			`upload.loadstart(0,${largeBody().length},true)`,
