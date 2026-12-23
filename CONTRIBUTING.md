@@ -70,7 +70,7 @@ The example requests a `data:` URL. Pass another URL as the first argument, for 
 
 CI runs `pnpm check` on Linux, and the tests and package checks on Linux, macOS and Windows with Node 24 and 26. CodeQL, OSV-Scanner and zizmor scan the code, the lockfile and the workflows. OSV-Scanner only reports: its findings show up as annotations and in the Security tab without failing the check. A vulnerable runtime dependency does fail, through `pnpm audit --prod`. Dependabot proposes weekly grouped npm and GitHub Actions updates after a seven-day cooldown; actions are pinned by commit SHA.
 
-Repository rulesets require these checks to pass before a pull request can merge into `master` and before a `v*` tag can be created. The macOS jobs are not required, because GitHub cancels them when it has no macOS runner available; look at their result before merging or releasing. The rulesets list the checks by name, so update them when a job or a Node version in the test matrix changes.
+Repository rulesets require these checks to pass before a pull request can merge into `master` and before a `v*` tag can be created. The macOS jobs are not required, because GitHub cancels them when it has no macOS runner available; look at their result before merging or releasing. They run on Intel, because GitHub is short on Apple silicon runners. The rulesets list the checks by name, so update them when a job or a Node version in the test matrix changes.
 
 ## Releasing
 
