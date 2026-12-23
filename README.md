@@ -85,8 +85,9 @@ The instance follows the [XMLHttpRequest Standard](https://xhr.spec.whatwg.org/)
 ### HTTP behavior
 
 - Requests send `Accept: */*` and `User-Agent: node-XMLHttpRequest` unless you set them. Body types get the standard default `Content-Type`, such as `text/plain;charset=UTF-8` for strings.
-- Like `fetch`, requests send `Accept-Encoding: gzip, deflate` (plus `br, zstd` over HTTPS), and gzip, deflate, Brotli and Zstandard responses are decoded.
-- Redirects follow the Fetch method and body rules: 303, and 301/302 after POST, become GET. Cross-origin redirects drop `Authorization`, `Proxy-Authorization`, `Cookie`, URL credentials and client certificates. Redirects only go to `http:` and `https:` URLs.
+- Like `fetch`, requests send `Accept-Encoding: gzip, deflate` (plus `br, zstd` over HTTPS), and gzip, deflate, Brotli and Zstandard responses are decoded. As in browsers, empty, truncated and raw-deflate bodies decode. Like Node's `fetch`, a response with more than five chained codings is a network error.
+- Redirects follow the Fetch method and body rules: 303, and 301/302 after POST, become GET. Cross-origin redirects drop `Authorization`, `Proxy-Authorization`, `Cookie`, URL credentials and client certificates; a custom HTTPS `agent` that carries a client certificate makes them fail instead. Redirects only go to `http:` and `https:` URLs.
+- Response text is decoded with the byte order mark's encoding, else the `charset` from `overrideMimeType()` or `Content-Type`, else the encoding an XML document declares (or, for `"document"` responses, an HTML `<meta>` tag), else UTF-8.
 - `Set-Cookie` response headers are hidden, as in browsers.
 - This is a server-side client: CORS is not enforced, there is no cookie jar, and `withCredentials` is validated and stored but has no effect.
 - Requests use Node's global HTTP(S) agent by default, which keeps connections alive.
@@ -106,9 +107,11 @@ A worker thread runs the request with the same transport as asynchronous request
 - **Blocking:** a synchronous request blocks the calling event loop, so a server on that same event loop can never answer it. Run local test servers in another process or worker.
 - **Policy:** `syncPolicy: "warn"` (the default) allows synchronous requests and emits one `DeprecationWarning` (code `XHR_SYNC`) per process. `"enabled"` allows them silently. `"disabled"` makes synchronous `send()` throw a `NetworkError`.
 - **Errors:** failures throw a `NetworkError` or `TimeoutError` `DOMException` and fire no `error`, `timeout` or `loadend` events.
-- **Timeouts:** `timeout = 0` sets no deadline. Separately, the request fails with a `NetworkError` if the worker does not start within 5 seconds or stops responding for 30 seconds.
+- **Timeouts:** `timeout = 0` sets no deadline. Separately, the request fails with a `NetworkError` if the worker does not start within 5 seconds or stops responding for 5 seconds, and at once if the worker exits.
 - **Worker rules:** Node applies the XHR rules for workers on every thread, so synchronous requests support `timeout` and all response types.
 - **Limits:** a custom `agent` instance cannot cross the worker boundary, so synchronous requests with one throw. Parser, decoder and serializer hooks run on the calling thread.
+- **Worker state:** the worker has its own module instances. Command-line flags (such as `--use-env-proxy`) and environment variables (such as `NODE_EXTRA_CA_CERTS`) apply to it, but changes made at runtime on the calling thread do not, such as replacing `http.globalAgent`, calling `tls.setDefaultCACertificates()` or patching Node modules.
+- **Bundling:** the worker loads `sync-worker.js` from the directory of `sync.js`. Bundlers must keep both files from the package's `dist` directory side by side, or synchronous requests fail with a `NetworkError`.
 
 ## Options
 
@@ -142,7 +145,7 @@ Read this before passing URLs you don't control to this library.
 - **Local files.** `file:` URLs are off by default. `allowFileSystemResources: true` lets any `file:` URL read any regular file the process can read; only enable it for trusted URLs.
 - **TLS.** Certificates are verified by default. `rejectUnauthorized: false` disables verification and exposes requests to interception.
 - **Headers.** `disableHeaderCheck: true` lets callers set headers that browsers forbid, such as `Host`, `Cookie` or `Content-Length`. CR, LF and NUL are always rejected, so header injection is not possible either way.
-- **Credentials.** Credentials and client certificates are dropped on cross-origin redirects. HTTPS to HTTP redirects are followed by default, like Node's other HTTP clients; use `followRedirects: "no-downgrade"` to refuse them.
+- **Credentials.** Credentials and client certificates are dropped on cross-origin redirects. A custom HTTPS `agent` with a client certificate refuses cross-origin redirects, because Node would send the certificate to the new origin. HTTPS to HTTP redirects are followed by default, like Node's other HTTP clients; use `followRedirects: "no-downgrade"` to refuse them.
 
 Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
@@ -150,13 +153,14 @@ Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
 Deviations from the XMLHttpRequest Standard:
 
-- Progress events fire for every received chunk, not every 50 ms.
+- Progress events fire for every received or sent chunk, not every 50 ms. Upload progress counts the bytes handed to Node's HTTP client, not those the server has received.
 - Calling `abort()` or `open()` in a `readystatechange` listener at `DONE` after a successful response suppresses `load` and `loadend`, like Chromium. The standard still fires them.
 - `data:` and `file:` requests with a body fire no upload events, like Chromium. The standard fires `upload.loadstart` only.
 - Progress for a compressed response reports `total` 0 and `lengthComputable` false, like Chromium. The standard reports the compressed `Content-Length`, which the decoded `loaded` can exceed.
 - Header values with control characters other than tab throw a `SyntaxError`, because Node's HTTP client rejects them. The standard only forbids NUL, CR and LF.
 - Responses with `\v` or `\f` in a header value, or with duplicate `Content-Length` headers, are network errors, because Node's HTTP parser rejects them.
 - Object event handlers (`xhr.onload = { handleEvent }`) are stored but not called, like Node's own `EventTarget`.
+- Request header names are sent lowercased, because Node's HTTP client stores them that way. Browsers send them with the case first passed to `setRequestHeader()`. HTTP header names are case-insensitive.
 
 Node-specific behavior:
 
