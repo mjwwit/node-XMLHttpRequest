@@ -6,8 +6,8 @@ export default defineConfig({
 	test: {
 		globalSetup: ['src/test-support/build.mts'],
 		server: { deps: { external: [/\/dist\//] } },
-		testTimeout: 15000,
-		hookTimeout: 15000,
+		testTimeout: 30_000,
+		hookTimeout: 30_000,
 		execArgv: ['--expose-gc'],
 		coverage: {
 			provider: 'v8',

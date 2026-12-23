@@ -46,7 +46,7 @@ Tests live next to the modules they cover. Notable files:
 
 - `src/security.test.mts`: credential stripping on redirects, TLS verification and header injection.
 - `src/wpt.test.mts`: adapted [Web Platform Tests](https://github.com/web-platform-tests/wpt/tree/master/xhr), with provenance, license and adaptations in [src/wpt.test.md](src/wpt.test.md). This is not a claim of complete WPT conformance.
-- `src/performance.test.mts`: a 400 MB transfer that must finish within five seconds; it runs alone after all other tests.
+- `src/performance.test.mts`: a 400 MB transfer whose download must finish within five seconds (25 on GitHub's slower Macs); it runs alone after all other tests.
 - `src/test-support/`: shared HTTP and TLS fixtures, excluded from the build. The test certificates expire in 2036.
 
 ### Package checks
