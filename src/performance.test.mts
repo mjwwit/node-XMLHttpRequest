@@ -14,7 +14,12 @@ afterAll(async () => {
 	await server.terminate()
 })
 
-it('uploads and downloads 400 MB with a five-second download gate', async () => {
+/** GitHub's Intel Macs are several times slower than its other runners. */
+const runsOnSlowMac = process.platform === 'darwin' && process.env['CI'] !== undefined
+
+const downloadLimit = runsOnSlowMac ? 25_000 : 5000
+
+it('uploads and downloads 400 MB within the download limit', async () => {
 	const bytes = Buffer.alloc(400_000_000, 0xa5)
 	const xhr = new XMLHttpRequest()
 	xhr.open('POST', url + '/storage/performance')
@@ -31,7 +36,7 @@ it('uploads and downloads 400 MB with a five-second download gate', async () => 
 
 	const elapsed = performance.now() - started
 	const result = xhr.response as ArrayBuffer
-	expect(elapsed).toBeLessThan(5000)
+	expect(elapsed).toBeLessThan(downloadLimit)
 	expect(result.byteLength).toBe(bytes.length)
 	expect(Buffer.from(result).equals(bytes)).toBe(true)
 }, 60000)

@@ -343,7 +343,7 @@ it('sync timeout throws without error events, then instance can be reused', () =
 	for (const type of ['error', 'timeout', 'loadend', 'readystatechange']) {
 		xhr.addEventListener(type, () => events.push(type))
 	}
-	xhr.open('GET', url + '/slow', false)
+	xhr.open('GET', url + '/hang', false)
 	events.length = 0
 	xhr.timeout = 100
 
@@ -386,7 +386,7 @@ it('rejects custom sync agents clearly', () => {
 
 it('async timeout emits ordered terminal events and resets response', async () => {
 	const xhr = new XMLHttpRequest()
-	xhr.open('GET', url + '/slow')
+	xhr.open('GET', url + '/hang')
 	xhr.timeout = 30
 	const events = recordEvents(xhr)
 
@@ -801,7 +801,7 @@ it('changing timeout measures elapsed time from send, disabling timeout permits 
 
 	expect(xhr.status).toBe(200)
 
-	xhr.open('GET', url + '/slow')
+	xhr.open('GET', url + '/hang')
 	const next = completed(xhr)
 
 	xhr.send()
