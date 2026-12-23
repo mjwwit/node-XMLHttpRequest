@@ -3,6 +3,7 @@ import { open } from 'node:fs/promises'
 import { request as httpRequest, type ClientRequest, type IncomingMessage } from 'node:http'
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https'
 import { pipeline, Transform, type Readable } from 'node:stream'
+import { setImmediate as eventLoopTurn } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import {
 	constants as zlibConstants,
@@ -44,7 +45,8 @@ export interface Result extends ResponseHead {
 interface Observer {
 	headers?: (head: ResponseHead) => void
 	chunk?: (bytes: Buffer<ArrayBuffer>) => void
-	upload?: (loaded: number, total: number) => void
+	uploadProgress?: (loaded: number, total: number) => void
+	uploadDone?: (total: number) => void
 }
 
 interface Context {
@@ -142,12 +144,41 @@ const requestHTTP = (url: URL, data: RequestData, context: Context): Promise<Res
 			return
 		}
 
-		pipeline(content instanceof Blob ? content.stream() : [content], req, (error) => {
+		const reportSent = (sent: number): void => {
+			if (sent < length && !signal.aborted) {
+				observer.uploadProgress?.(sent, length)
+			}
+		}
+		pipeline(uploadChunks(content, reportSent), req, (error) => {
 			if (!error && !signal.aborted) {
-				observer.upload?.(length, length)
+				observer.uploadDone?.(length)
 			}
 		})
 	})
+}
+
+/** Yields the body in chunks; the request asks for the next one once it has room, which counts the previous one as sent. The pause between chunks lets an early response, a timeout or other work through. */
+async function* uploadChunks(
+	content: Uint8Array<ArrayBuffer> | Blob,
+	reportSent: (sent: number) => void,
+): AsyncGenerator<Uint8Array> {
+	let sent = 0
+	for await (const bytes of content instanceof Blob ? content.stream() : [content]) {
+		for (const chunk of slices(bytes)) {
+			yield chunk
+			await eventLoopTurn()
+			sent += chunk.byteLength
+			reportSent(sent)
+		}
+	}
+}
+
+const uploadChunkSize = 64 * 1024
+
+function* slices(bytes: Uint8Array<ArrayBuffer>): Generator<Uint8Array<ArrayBuffer>> {
+	for (let offset = 0; offset < bytes.byteLength; offset += uploadChunkSize) {
+		yield bytes.subarray(offset, offset + uploadChunkSize)
+	}
 }
 
 /** Node upper-cases the request option's method; XHR sends custom methods as given. */
