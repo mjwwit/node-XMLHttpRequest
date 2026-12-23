@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { Agent } from 'node:http'
+import { Agent as HttpsAgent } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -60,6 +61,27 @@ it('fails instead of bypassing a custom agent when a redirect changes the scheme
 		await expectNetworkError(xhr, false)
 
 		expect(xhr.status).toBe(0)
+	} finally {
+		agent.destroy()
+	}
+})
+
+it.each([
+	['refuses', 'another origin', () => crossOriginTLSPath(), 0],
+	['follows', 'the same origin', () => '/redirect', 200],
+])('%s redirects to %s with a client certificate agent', async (_, __, path, expectedStatus) => {
+	const agent = new HttpsAgent({ ...clientCertificateOptions(), rejectUnauthorized: false })
+	const xhr = new XMLHttpRequest({ agent })
+	xhr.open('GET', tlsURL + path())
+
+	try {
+		if (expectedStatus === 0) {
+			await expectNetworkError(xhr, false)
+		} else {
+			await send(xhr, false)
+		}
+
+		expect(xhr.status).toBe(expectedStatus)
 	} finally {
 		agent.destroy()
 	}
@@ -219,6 +241,30 @@ describe.each([false, true])('sync=%s', (sync) => {
 		expect(xhr.status).toBe(200)
 		expect(xhr.responseText).toBe('compressed ✓')
 		expect(xhr.getResponseHeader('content-encoding')).toBe(codings)
+	})
+
+	it.each([
+		['an empty gzip body', 'codings=gzip&empty', ''],
+		['an empty brotli body', 'codings=br&empty', ''],
+		['an empty zstd body', 'codings=zstd&empty', ''],
+		['raw deflate', 'codings=deflate&raw', 'compressed ✓'],
+		['a newline after the gzip trailer', 'codings=gzip&trailing', 'compressed ✓'],
+		['identity in the coding list', 'codings=gzip,identity', 'compressed ✓'],
+		['five codings', 'codings=gzip,br,gzip,deflate,zstd', 'compressed ✓'],
+	])('accepts %s, as browsers do', async (_, query, text) => {
+		const xhr = await request(url + '/encoded?' + query, sync)
+
+		expect(xhr.status).toBe(200)
+		expect(xhr.responseText).toBe(text)
+	})
+
+	it('rejects more than five content codings', async () => {
+		const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
+		xhr.open('GET', url + '/encoded?codings=gzip,gzip,gzip,gzip,gzip,gzip', !sync)
+
+		await expectNetworkError(xhr, sync)
+
+		expect(xhr.status).toBe(0)
 	})
 
 	it.each(['', ',', ' , , '])('passes through an empty coding list %j', async (codings) => {

@@ -1,13 +1,15 @@
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { request as httpRequest, type ClientRequest, type IncomingMessage } from 'node:http'
-import { request as httpsRequest } from 'node:https'
-import { pipeline, type Readable, type Transform } from 'node:stream'
+import { Agent as HttpsAgent, request as httpsRequest } from 'node:https'
+import { pipeline, Transform, type Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import {
+	constants as zlibConstants,
 	createBrotliDecompress,
 	createGunzip,
 	createInflate,
+	createInflateRaw,
 	createZstdDecompress,
 } from 'node:zlib'
 import { noBody, type ExtractedBody } from './body.js'
@@ -189,8 +191,14 @@ const handleResponse = (
 		return followRedirect(location, status, url, data, context)
 	}
 
+	const codings = contentCodings(res, data.method)
+	if (codings.length > maxContentCodings) {
+		res.destroy()
+		return Promise.reject(new Error('Too many content codings'))
+	}
+
 	const headers = joinHeaderValues(res.headersDistinct)
-	const stream = decodedStream(res, data.method)
+	const stream = decodedStream(res, codings)
 	const head: ResponseHead = {
 		url: responseURL(url),
 		status,
@@ -229,6 +237,10 @@ const followRedirect = async (
 
 	const next = redirectTarget(location, url, data.options.followRedirects)
 	const crossOrigin = next.origin !== url.origin
+	if (crossOrigin && agentHasClientCertificate(data.options.agent)) {
+		throw new Error('Cross-origin redirect with a client certificate agent')
+	}
+
 	const toGet = rewritesToGet(status, data.method)
 
 	return requestURL(
@@ -298,13 +310,24 @@ const withoutHeaders = (
 	return Object.fromEntries(Object.entries(headers).filter(([name]) => !names.includes(name)))
 }
 
-const withoutClientCertificate = ({
-	pfx: _pfx,
-	key: _key,
-	passphrase: _passphrase,
-	cert: _cert,
-	...options
-}: TransportOptions): TransportOptions => nullPrototypeObject<TransportOptions>(options)
+const clientCertificateKeys = ['pfx', 'key', 'passphrase', 'cert'] as const
+
+const withoutClientCertificate = (options: TransportOptions): TransportOptions => {
+	const copy = nullPrototypeObject<TransportOptions>(options)
+	for (const key of clientCertificateKeys) {
+		delete copy[key]
+	}
+
+	return copy
+}
+
+/** Node merges an HTTPS agent's own options into every connection, so its certificate would reach any origin. */
+const agentHasClientCertificate = (agent: TransportOptions['agent']): boolean => {
+	return (
+		agent instanceof HttpsAgent &&
+		clientCertificateKeys.some((key) => agent.options[key] !== undefined)
+	)
+}
 
 const readResponse = (
 	stream: Readable,
@@ -343,16 +366,22 @@ const joinChunks = (chunks: Buffer[], size: number): Buffer<ArrayBuffer> => {
 	return bytes
 }
 
-const decodedStream = (response: IncomingMessage, method: string): Readable => {
+/** Like undici, which caps chained codings because each one allocates a decompressor. */
+const maxContentCodings = 5
+
+const contentCodings = (response: IncomingMessage, method: string): string[] => {
 	if (method === 'HEAD' || [204, 304].includes(response.statusCode ?? 0)) {
-		return response
+		return []
 	}
 
-	const factories = (response.headers['content-encoding'] ?? '')
+	return (response.headers['content-encoding'] ?? '')
 		.split(',')
 		.map((coding) => coding.trim().toLowerCase())
-		.filter((coding) => coding !== '')
-		.map((coding) => contentDecoders.get(coding))
+		.filter((coding) => coding !== '' && coding !== 'identity')
+}
+
+const decodedStream = (response: IncomingMessage, codings: readonly string[]): Readable => {
+	const factories = codings.map((coding) => contentDecoders.get(coding))
 
 	if (factories.length === 0 || !factories.every((factory) => factory !== undefined)) {
 		return response
@@ -367,13 +396,53 @@ const decodedStream = (response: IncomingMessage, method: string): Readable => {
 /** `pipeline` forwards a failure to the last stream, whose `error` event `readResponse` handles. */
 const reportedByLastStream = (): void => {}
 
+/** Flushing instead of finishing at the end accepts empty, truncated and trailing-newline bodies, as browsers do. */
+const zlibOptions = { finishFlush: zlibConstants.Z_SYNC_FLUSH }
+
 const contentDecoders = new Map<string, () => Transform>([
-	['gzip', createGunzip],
-	['x-gzip', createGunzip],
-	['deflate', createInflate],
-	['br', createBrotliDecompress],
-	['zstd', createZstdDecompress],
+	['gzip', () => createGunzip(zlibOptions)],
+	['x-gzip', () => createGunzip(zlibOptions)],
+	['deflate', () => createDeflateDecoder()],
+	['br', () => createBrotliDecompress({ finishFlush: zlibConstants.BROTLI_OPERATION_FLUSH })],
+	['zstd', () => createZstdDecompress({ finishFlush: zlibConstants.ZSTD_e_flush })],
 ])
+
+/** Servers send `deflate` both zlib-wrapped, as specified, and raw; browsers accept either. */
+const createDeflateDecoder = (): Transform => {
+	let inflate: Transform | undefined
+
+	return new Transform({
+		transform(chunk: Buffer, _encoding, callback) {
+			inflate ??= startInflate(chunk, this)
+			inflate.write(chunk, callback)
+		},
+		flush(callback) {
+			if (!inflate) {
+				callback()
+				return
+			}
+			inflate.once('end', () => callback())
+			inflate.end()
+		},
+		destroy(error, callback) {
+			inflate?.destroy()
+			callback(error)
+		},
+	})
+}
+
+const startInflate = (firstChunk: Buffer, output: Transform): Transform => {
+	const inflate = hasZlibHeader(firstChunk)
+		? createInflate(zlibOptions)
+		: createInflateRaw(zlibOptions)
+	inflate.on('data', (bytes: Buffer) => output.push(bytes))
+	inflate.on('error', (error) => output.destroy(error))
+
+	return inflate
+}
+
+/** A zlib stream starts with a byte whose low nibble is 8, the deflate compression method. */
+const hasZlibHeader = (chunk: Buffer): boolean => ((chunk[0] ?? 0) & 0x0f) === 8
 
 const readResource = async (url: URL, data: RequestData, context: Context): Promise<Result> => {
 	let bytes: Uint8Array<ArrayBuffer>
