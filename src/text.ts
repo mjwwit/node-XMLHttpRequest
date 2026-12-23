@@ -26,14 +26,22 @@ export const textDecoderFor = (
 		return null
 	}
 
-	if (isReplacementLabel(detectedEncoding)) {
-		return new ReplacementDecoder()
+	const supportedEncoding = encodingFor(detectedEncoding) ?? 'utf-8'
+	return supportedEncoding === 'replacement'
+		? new ReplacementDecoder()
+		: new TextDecoder(supportedEncoding)
+}
+
+/** The Encoding spec's "get an encoding": the lowercase encoding name for a label, or `null` for an unknown one. */
+export const encodingFor = (label: string): string | null => {
+	if (isReplacementLabel(label)) {
+		return 'replacement'
 	}
 
 	try {
-		return new TextDecoder(detectedEncoding)
+		return new TextDecoder(label).encoding
 	} catch {
-		return new TextDecoder()
+		return null
 	}
 }
 
