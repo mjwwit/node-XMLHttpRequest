@@ -4,7 +4,7 @@ Version 5 is a TypeScript rewrite. Where version 4 had its own behavior, version
 
 ## Requirements and imports
 
-- Node.js 24 or later is required (was 13).
+- Node.js 24.14.1 or later is required (was 13), and 25.8.2 or later on Node.js 25.
 - The `xmlhttprequest-ssl/lib/XMLHttpRequest` deep import is gone, and internal paths are no longer importable. Import the package itself:
 
   ```js
@@ -20,14 +20,14 @@ Version 5 is a TypeScript rewrite. Where version 4 had its own behavior, version
 - **`file:` URLs are off.** `allowFileSystemResources` now defaults to `false` (was `true`). Set it to `true` to read local files; only GET requests and regular files are allowed.
 - **Responses are decompressed.** Requests send `Accept-Encoding`, and gzip, deflate, Brotli and Zstandard responses are decoded, like `fetch`. To get the raw bytes, set `disableHeaderCheck: true` and an `Accept-Encoding: identity` request header.
 - **Connections are reused.** Requests without an `agent` option use Node's global HTTP(S) agent, which keeps connections alive. Version 4 used `agent: false`, a new connection per request. Pass `agent: false` to keep that behavior.
-- **`maxRedirects` must be a non-negative integer.** Other values, such as `Infinity` or negative numbers, fall back to the default of 20. Version 4 accepted `Infinity` and turned negative numbers into 0.
+- **Invalid options throw.** The constructor throws a `TypeError` for an invalid boolean, `followRedirects`, `maxRedirects`, `maxResponseSize` or `syncPolicy` value, so a mistake can't turn a protection off. `maxRedirects` must be a non-negative integer: version 4 accepted `Infinity`, turned negative numbers into 0 and used 20 for anything that is not a number.
 - **Synchronous warning.** With `syncPolicy: "warn"`, the warning is a `DeprecationWarning` with code `XHR_SYNC`, emitted through `process.emitWarning` once per process, instead of a message on every synchronous `open()`.
 
 ## Errors
 
-- Network errors leave `status` at `0` and `statusText` empty. Version 4 put the error message in `statusText`.
+- Network errors leave `status` at `0` and `statusText` empty. Version 4 put the error message in `statusText`; subscribe to the `xmlhttprequest-ssl:error` [diagnostics channel](README.md#failure-reasons) to get the error.
 - `responseXML` is `null` after an error (was `""`).
-- Synchronous requests throw `DOMException`s (`NetworkError`, `TimeoutError`, `InvalidStateError` and so on) and fire no `error`, `timeout` or `loadend` events.
+- Synchronous requests throw `DOMException`s (`NetworkError`, `TimeoutError`, `InvalidStateError` and so on), with the underlying error as `cause`, and fire no `error`, `timeout` or `loadend` events.
 - With `syncPolicy: "disabled"`, synchronous `send()` throws a `NetworkError` `DOMException` (was a plain `Error`).
 - Invalid arguments throw the standard exceptions, such as `SyntaxError` for an invalid method or header and `InvalidStateError` for calls in the wrong state.
 
@@ -43,8 +43,9 @@ Version 5 is a TypeScript rewrite. Where version 4 had its own behavior, version
 ## Requests
 
 - `setRequestHeader()` silently ignores forbidden headers and returns `undefined`. Version 4 logged a warning and returned `false`.
+- `Content-Length` and `Transfer-Encoding` are ignored, even with `disableHeaderCheck`.
 - Header names and values are validated. CR, LF and NUL always throw a `SyntaxError`, even with `disableHeaderCheck`.
-- Cross-origin redirects drop `Authorization`, `Proxy-Authorization`, `Cookie`, URL credentials and client certificates. With a custom HTTPS `agent` that carries a client certificate, they fail instead.
+- Cross-origin redirects drop `Authorization`, `Proxy-Authorization`, `Cookie`, URL credentials and client certificates. With an HTTPS agent, custom or global, that carries a client certificate or a `secureContext`, they fail instead.
 - A custom `agent` instance with a synchronous request throws instead of being silently ignored.
 
 ## Responses

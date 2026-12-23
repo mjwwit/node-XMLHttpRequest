@@ -17,7 +17,7 @@ Thanks for helping improve xmlhttprequest-ssl. Bug reports, fixes and tests are 
 
 ## Development
 
-Use Node 24 or later (`.node-version` names the version CI checks with) and pnpm 12 (the exact version is pinned in `package.json`; [Corepack](https://nodejs.org/api/corepack.html) or `npm install --global pnpm` install it).
+Use Node 24.14.1 or later (`.node-version` names the version CI checks with) and pnpm 12 (the exact version is pinned in `package.json`; [Corepack](https://nodejs.org/api/corepack.html) or `npm install --global pnpm` install it).
 
 ```sh
 pnpm install --frozen-lockfile
@@ -64,7 +64,7 @@ The example requests a `data:` URL. Pass another URL as the first argument, for 
 
 ### Code layout
 
-`src/xhr.ts` owns the API and state transitions. Separate modules handle events, headers, request bodies, response data, text decoding and encoding detection, MIME types, options, HTTP and resource transport, and the synchronous worker bridge with its shared protocol.
+`src/xhr.ts` owns the API and state transitions. Separate modules handle events, headers, request bodies, response data, text decoding and encoding detection, MIME types, options, diagnostics, HTTP transport, content decoding, `data:` and `file:` resources, and the synchronous worker bridge with its shared protocol.
 
 ## Continuous integration
 
