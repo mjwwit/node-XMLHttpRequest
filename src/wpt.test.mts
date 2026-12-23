@@ -871,19 +871,3 @@ it.each([true, false])(
 		}).toThrow(expect.objectContaining({ name: 'InvalidStateError' }))
 	},
 )
-
-it('WPT repeated LOADING state notifications retain split UTF-8', async () => {
-	const xhr = new XMLHttpRequest()
-	let count = 0
-	xhr.onreadystatechange = () => {
-		if (xhr.readyState === 3) {
-			count++
-		}
-	}
-	xhr.open('GET', url + '/trickle')
-
-	await send(xhr, false)
-
-	expect(count).toBeGreaterThan(1)
-	expect(xhr.responseText).toBe('a€bc')
-})

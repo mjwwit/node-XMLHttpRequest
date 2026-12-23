@@ -765,29 +765,6 @@ it.each([
 	expect(() => xhr.send(body as unknown as string)).toThrow(TypeError)
 })
 
-it('emits progress per chunk and a final progress before DONE, then load and loadend', async () => {
-	const xhr = new XMLHttpRequest()
-	xhr.open('GET', url + '/trickle')
-	const events = recordEvents(xhr)
-
-	await send(xhr, false)
-
-	expect(events).toEqual([
-		'loadstart(0,0,false)',
-		2,
-		3,
-		'progress(2,6,true)',
-		3,
-		'progress(4,6,true)',
-		3,
-		'progress(6,6,true)',
-		'progress(6,6,true)',
-		4,
-		'load(6,6,true)',
-		'loadend(6,6,true)',
-	])
-})
-
 it('sync success emits only terminal state and load events before send returns', () => {
 	const xhr = new XMLHttpRequest({ syncPolicy: 'enabled' })
 	const events: string[] = []

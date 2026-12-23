@@ -1,10 +1,15 @@
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import { once } from 'node:events'
-import { createServer, type IncomingMessage, type RequestListener } from 'node:http'
+import {
+	createServer,
+	type IncomingMessage,
+	type RequestListener,
+	type ServerResponse,
+} from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, expect, it, vi } from 'vitest'
 import { XMLHttpRequest } from '#lib/xhr.js'
-import { expectNetworkError, send } from './test-support/xhr.mjs'
+import { expectNetworkError, recordEvents, send } from './test-support/xhr.mjs'
 
 const cleanups: (() => void)[] = []
 
@@ -42,6 +47,46 @@ const receivedBy = async (
 	expect(xhr.status).toBe(200)
 	return received as IncomingMessage
 }
+
+/** Sends each chunk only once `xhr` has reported the previous one, so chunks never arrive together. */
+const respondInSteps = async (
+	res: ServerResponse,
+	xhr: XMLHttpRequest,
+	chunks: Buffer[],
+): Promise<void> => {
+	res.writeHead(200, { 'content-length': Buffer.concat(chunks).length })
+	for (const chunk of chunks) {
+		res.write(chunk)
+		await once(xhr, 'progress')
+	}
+	res.end()
+}
+
+it('reports LOADING and progress per chunk, retaining split UTF-8, and a final progress before DONE', async () => {
+	const xhr = new XMLHttpRequest()
+	const chunks = ['61e2', '82ac', '6263'].map((hex) => Buffer.from(hex, 'hex'))
+	const url = await listen((_req, res) => void respondInSteps(res, xhr, chunks))
+	xhr.open('GET', url)
+	const events = recordEvents(xhr)
+
+	await send(xhr, false)
+
+	expect(xhr.responseText).toBe('a€bc')
+	expect(events).toEqual([
+		'loadstart(0,0,false)',
+		2,
+		3,
+		'progress(2,6,true)',
+		3,
+		'progress(4,6,true)',
+		3,
+		'progress(6,6,true)',
+		'progress(6,6,true)',
+		4,
+		'load(6,6,true)',
+		'loadend(6,6,true)',
+	])
+})
 
 it('sends header names in the case first used', async () => {
 	const { rawHeaders } = await receivedBy((xhr, url) => {
