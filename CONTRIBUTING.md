@@ -70,11 +70,13 @@ The example requests a `data:` URL. Pass another URL as the first argument, for 
 
 CI runs `pnpm check` on Linux, and the tests and package checks on Linux, macOS and Windows with Node 24 and 26. CodeQL, OSV-Scanner and zizmor scan the code, the lockfile and the workflows. OSV-Scanner only reports: its findings show up as annotations and in the Security tab without failing the check. A vulnerable runtime dependency does fail, through `pnpm audit --prod`. Dependabot proposes weekly grouped npm and GitHub Actions updates after a seven-day cooldown; actions are pinned by commit SHA.
 
+Repository rulesets require these checks to pass before a pull request can merge into `master` and before a `v*` tag can be created. The macOS jobs are not required, because GitHub cancels them when it has no macOS runner available; look at their result before merging or releasing. The rulesets list the checks by name, so update them when a job or a Node version in the test matrix changes.
+
 ## Releasing
 
 For maintainers:
 
-1. Bump `version` in `package.json`, move the "Unreleased" changelog entries under the new version, commit and push to `master`.
-2. Publish a GitHub release with tag `v<version>`. Mark pre-releases as such to publish them under the `next` dist-tag.
+1. Bump `version` in `package.json`, move the "Unreleased" changelog entries under the new version, and merge that through a pull request.
+2. Wait until the required checks on `master` have passed; GitHub refuses the release tag before that. Then publish a GitHub release with tag `v<version>`. Mark pre-releases as such to publish them under the `next` dist-tag.
 3. The release workflow checks the tag against `package.json`, runs `pnpm check` and stages the version on npm with provenance through trusted publishing (OIDC). No npm token is stored.
 4. Approve the staged version with two-factor authentication on npmjs.com or with `npm stage approve <stage-id>` (`npm stage list xmlhttprequest-ssl` shows the ID). Only then does it go live.
