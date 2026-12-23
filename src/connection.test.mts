@@ -1,3 +1,4 @@
+import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type RequestListener } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -109,6 +110,74 @@ it('fails the request when the response cannot be allocated', async () => {
 	xhr.open('GET', url)
 
 	await expectNetworkError(xhr, false)
+})
+
+const collectErrors = (listener?: (xhr: XMLHttpRequest) => void): unknown[] => {
+	const messages: unknown[] = []
+	const onMessage = (message: unknown): void => {
+		messages.push(message)
+		listener?.((message as { xhr: XMLHttpRequest }).xhr)
+	}
+	subscribe('xmlhttprequest-ssl:error', onMessage)
+	cleanups.push(() => unsubscribe('xmlhttprequest-ssl:error', onMessage))
+
+	return messages
+}
+
+it('publishes the reason of a network error before the error event, without credentials', async () => {
+	const messages = collectErrors()
+	const xhr = new XMLHttpRequest()
+	let publishedBeforeEvent = false
+	xhr.onerror = () => (publishedBeforeEvent = messages.length === 1)
+	xhr.open('GET', 'http://user:secret@127.0.0.1:1/path')
+
+	await send(xhr, false)
+
+	expect(publishedBeforeEvent).toBe(true)
+	expect(messages).toEqual([
+		{
+			xhr,
+			method: 'GET',
+			url: 'http://127.0.0.1:1/path',
+			error: expect.objectContaining({ code: 'ECONNREFUSED' }),
+		},
+	])
+})
+
+it('publishes nothing for successful, aborted and timed out requests', async () => {
+	const messages = collectErrors()
+	const url = await listen((req, res) => {
+		if (req.url === '/ok') {
+			res.end()
+		}
+	})
+	const successful = new XMLHttpRequest()
+	successful.open('GET', url + '/ok')
+	await send(successful, false)
+	const timedOut = new XMLHttpRequest()
+	timedOut.open('GET', url)
+	timedOut.timeout = 50
+	await send(timedOut, false)
+	const aborted = new XMLHttpRequest()
+	aborted.open('GET', url)
+	aborted.send()
+	aborted.abort()
+
+	expect(messages).toEqual([])
+})
+
+it('fires no error event when a subscriber aborts the failed request', async () => {
+	collectErrors((xhr) => xhr.abort())
+	const xhr = new XMLHttpRequest()
+	const events: string[] = []
+	for (const type of ['abort', 'error', 'loadend']) {
+		xhr.addEventListener(type, () => events.push(type))
+	}
+	xhr.open('GET', 'http://127.0.0.1:1/')
+
+	await send(xhr, false)
+
+	expect(events).toEqual(['abort', 'loadend'])
 })
 
 it('ignores Content-Length and Transfer-Encoding even with disableHeaderCheck', async () => {

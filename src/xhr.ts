@@ -6,6 +6,7 @@
  */
 import { getEventListeners } from 'node:events'
 import { convertBody, extractBody, type RequestBody } from './body.js'
+import { publishError } from './diagnostics.js'
 import { type EventHandler, fireProgressEvent, RequestEventTarget } from './events.js'
 import {
 	forbiddenHeader,
@@ -524,11 +525,7 @@ export class XMLHttpRequest extends RequestEventTarget<
 					this.#complete(result)
 				}
 			},
-			() => {
-				if (this.#isCurrent(generation)) {
-					this.#fail('error')
-				}
-			},
+			(error: unknown) => this.#onError(generation, data, error),
 		)
 	}
 
@@ -573,6 +570,15 @@ export class XMLHttpRequest extends RequestEventTarget<
 		this.#fireUpload('load', total, total)
 		if (this.#isCurrent(generation)) {
 			this.#fireUpload('loadend', total, total)
+		}
+	}
+
+	#onError(generation: number, data: RequestData, error: unknown): void {
+		if (this.#isCurrent(generation)) {
+			publishError(this, data, error)
+		}
+		if (this.#isCurrent(generation)) {
+			this.#fail('error')
 		}
 	}
 
