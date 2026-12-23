@@ -1,9 +1,12 @@
 import { spawnSync, type SpawnSyncOptions } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { cpSync, mkdtempSync, mkdirSync, renameSync, rmSync } from 'node:fs'
+import { copyFileSync, cpSync, mkdtempSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
 
+/** `--out <path>` keeps the verified archive, so that a release publishes exactly what was tested. */
+const { out } = parseArgs({ options: { out: { type: 'string' } } }).values
 const root = join(import.meta.dirname, '..')
 const directory = mkdtempSync(join(tmpdir(), 'xhr-package-'))
 const archiveName = `xhr-package-${randomUUID()}.tgz`
@@ -19,6 +22,10 @@ try {
 	run(process.execPath, ['smoke.mts'], { cwd: directory })
 	typecheck(['--module', 'NodeNext'], ['smoke.mts', 'consumer.mts', 'consumer.cts'])
 	typecheck(['--module', 'Preserve', '--moduleResolution', 'Bundler'], ['consumer.mts'])
+
+	if (out !== undefined) {
+		copyFileSync(archive, resolve(out))
+	}
 
 	console.log(
 		'Packed package lint, type resolution, CJS/ESM constructor identity, export boundaries, sync/async transport, DOM declarations and zero production dependencies verified.',
