@@ -36,6 +36,30 @@ it('reports transport module startup failures through shared reply', () => {
 	}
 })
 
+it('reports a worker that exits after starting without waiting for the stall limit', () => {
+	const { directory, run } = isolatedTransport()
+
+	try {
+		writeFileSync(join(directory, 'transport.js'), 'process.exit(3)\n')
+		const startedAt = performance.now()
+
+		expect(() =>
+			run(
+				{ url: 'data:,x', method: 'GET', headers: {}, body: noBody, options: normalizeOptions({}) },
+				0,
+			),
+		).toThrow(
+			expect.objectContaining({
+				name: 'NetworkError',
+				message: 'Synchronous transport worker returned no result',
+			}),
+		)
+		expect(performance.now() - startedAt).toBeLessThan(2000)
+	} finally {
+		rmSync(directory, { recursive: true, force: true })
+	}
+})
+
 it('fails fast when the worker script is missing', () => {
 	const { directory, run } = isolatedTransport()
 

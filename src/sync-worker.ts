@@ -23,12 +23,28 @@ const finish = (reply: SyncReply): void => {
 	}
 	sent = true
 	clearInterval(heartbeat)
-	port.postMessage(reply, transferList(reply))
+	try {
+		port.postMessage(reply, transferList(reply))
+	} catch (error) {
+		port.postMessage(failure(error))
+	}
 
+	markDone()
+	port.close()
+}
+
+const failure = (error: unknown): Extract<SyncReply, { ok: false }> => {
+	return {
+		ok: false,
+		name: 'NetworkError',
+		message: error instanceof Error ? error.message : String(error),
+	}
+}
+
+/** Wakes the blocked caller; without a posted reply it reports the worker as failed. */
+const markDone = (): void => {
 	Atomics.store(control, ControlSlot.DONE, 1)
 	Atomics.notify(control, ControlSlot.DONE)
-
-	port.close()
 }
 
 const transferList = (reply: SyncReply): ArrayBuffer[] => {
@@ -36,12 +52,9 @@ const transferList = (reply: SyncReply): ArrayBuffer[] => {
 	return buffer && !isMarkedAsUntransferable(buffer) ? [buffer] : []
 }
 
-process.on('uncaughtException', (error) =>
-	finish({ ok: false, name: 'NetworkError', message: error.message }),
-)
-process.on('unhandledRejection', (error: unknown) =>
-	finish({ ok: false, name: 'NetworkError', message: String(error) }),
-)
+process.on('uncaughtException', (error) => finish(failure(error)))
+process.on('unhandledRejection', (error: unknown) => finish(failure(error)))
+process.on('exit', markDone)
 
 void (async () => {
 	const controller = new AbortController()
@@ -57,11 +70,7 @@ void (async () => {
 		const { performRequest } = await import('./transport.js')
 		finish({ ok: true, result: await performRequest(data, controller.signal) })
 	} catch (error) {
-		finish({
-			ok: false,
-			name: controller.signal.aborted ? 'TimeoutError' : 'NetworkError',
-			message: error instanceof Error ? error.message : String(error),
-		})
+		finish({ ...failure(error), name: controller.signal.aborted ? 'TimeoutError' : 'NetworkError' })
 	} finally {
 		clearTimeout(timer)
 	}

@@ -36,7 +36,7 @@ export const performSync = (
 }
 
 const workerScript = join(__dirname, 'sync-worker.js')
-const defaultWorkerLimits: WorkerLimits = { startup: 5000, stall: 30000 }
+const defaultWorkerLimits: WorkerLimits = { startup: 5000, stall: 5000 }
 const pollInterval = 1000
 
 const startWorker = (
