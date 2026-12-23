@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] - 5.0.0
+## [5.0.0] - 2026-12-23
 
 A TypeScript rewrite that follows the XMLHttpRequest Standard. See [MIGRATION.md](MIGRATION.md) for the breaking changes.
 
@@ -44,4 +44,4 @@ A TypeScript rewrite that follows the XMLHttpRequest Standard. See [MIGRATION.md
 
 ## Earlier versions
 
-Changes before 5.0.0 are listed in the [GitHub releases](https://github.com/mjwwit/node-XMLHttpRequest/releases) and the [commit history](https://github.com/mjwwit/node-XMLHttpRequest/commits/master).
+Changes before 5.0.0 are listed in the [commit history](https://github.com/mjwwit/node-XMLHttpRequest/commits/master).
