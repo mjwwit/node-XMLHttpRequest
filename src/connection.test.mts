@@ -1,0 +1,220 @@
+import { once } from 'node:events'
+import { createServer, type IncomingMessage, type RequestListener } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { afterEach, expect, it, vi } from 'vitest'
+import { XMLHttpRequest } from '#lib/xhr.js'
+import { expectNetworkError, send } from './test-support/xhr.mjs'
+
+const cleanups: (() => void)[] = []
+
+afterEach(() => {
+	for (const cleanup of cleanups.splice(0)) {
+		cleanup()
+	}
+})
+
+const listen = async (handler: RequestListener): Promise<string> => {
+	const server = createServer(handler).listen(0, '127.0.0.1')
+	cleanups.push(() => {
+		server.closeAllConnections()
+		server.close()
+	})
+	await once(server, 'listening')
+
+	return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+}
+
+const receivedBy = async (
+	prepare: (xhr: XMLHttpRequest, url: string) => void,
+	body?: string,
+): Promise<IncomingMessage> => {
+	let received: IncomingMessage | undefined
+	const url = await listen((req, res) => {
+		received = req
+		res.end()
+	})
+	const xhr = new XMLHttpRequest({ disableHeaderCheck: true })
+	prepare(xhr, url)
+
+	await send(xhr, false, body)
+
+	expect(xhr.status).toBe(200)
+	return received as IncomingMessage
+}
+
+it('sends header names in the case first used', async () => {
+	const { rawHeaders } = await receivedBy((xhr, url) => {
+		xhr.open('POST', url)
+		xhr.setRequestHeader('THIS-IS-A-Test', '1')
+		xhr.setRequestHeader('this-is-a-test', '2')
+		xhr.setRequestHeader('content-TYPE', 'x/x')
+	}, 'body')
+
+	expect(rawHeaders.join('\n')).toContain('THIS-IS-A-Test\n1, 2\n')
+	expect(rawHeaders.join('\n')).toContain('content-TYPE\nx/x')
+	expect(rawHeaders.filter((name) => /^content-type$/i.test(name))).toHaveLength(1)
+})
+
+it.each([
+	['100%', 'p', '100%:p'],
+	['a%FFb', 'é:%', 'a\u00FFb:Ã©:%'],
+	['user', '', 'user:'],
+])('sends credentials %s and %s as basic authorization', async (username, password, expected) => {
+	const { headers } = await receivedBy((xhr, url) => xhr.open('GET', url, true, username, password))
+
+	const [scheme, encoded = ''] = (headers.authorization ?? '').split(' ')
+
+	expect(scheme).toBe('Basic')
+	expect(Buffer.from(encoded, 'base64').toString('latin1')).toBe(expected)
+})
+
+it('prefers an Authorization header over the URL credentials', async () => {
+	const { headers } = await receivedBy((xhr, url) => {
+		xhr.open('GET', url, true, 'user', 'password')
+		xhr.setRequestHeader('Authorization', 'Bearer token')
+	})
+
+	expect(headers.authorization).toBe('Bearer token')
+})
+
+it('keeps an empty Content-Type and empty values of repeated headers', async () => {
+	const { rawHeaders } = await receivedBy((xhr, url) => {
+		xhr.open('POST', url)
+		xhr.setRequestHeader('Content-Type', '')
+		xhr.setRequestHeader('X-Empty', '')
+		xhr.setRequestHeader('X-Test', '')
+		xhr.setRequestHeader('X-Test', 'b')
+		xhr.setRequestHeader('X-Test', '')
+	}, 'body')
+	const valueOf = (name: string): string | undefined => rawHeaders[rawHeaders.indexOf(name) + 1]
+
+	expect(valueOf('Content-Type')).toBe('')
+	expect(valueOf('X-Empty')).toBe('')
+	expect(valueOf('X-Test')).toBe(', b,')
+})
+
+it('fails the request when the response cannot be allocated', async () => {
+	const size = 12_345
+	const url = await listen((_req, res) => res.end(Buffer.alloc(size)))
+	const allocate = Buffer.alloc.bind(Buffer)
+	const failure = new RangeError('Array buffer allocation failed')
+	const spy = vi.spyOn(Buffer, 'alloc').mockImplementation((length, ...rest) => {
+		if (length === size && new Error().stack?.includes('joinChunks')) {
+			throw failure
+		}
+		return allocate(length, ...rest)
+	})
+	cleanups.push(() => spy.mockRestore())
+	const xhr = new XMLHttpRequest()
+	xhr.open('GET', url)
+
+	await expectNetworkError(xhr, false)
+})
+
+it('ignores Content-Length and Transfer-Encoding even with disableHeaderCheck', async () => {
+	const { headers } = await receivedBy((xhr, url) => {
+		xhr.open('POST', url)
+		xhr.setRequestHeader('Content-Length', '30')
+		xhr.setRequestHeader('Transfer-Encoding', 'chunked')
+	}, 'body')
+
+	expect(headers['content-length']).toBe('4')
+	expect(headers['transfer-encoding']).toBeUndefined()
+
+	const bodyless = await receivedBy((xhr, url) => {
+		xhr.open('GET', url)
+		xhr.setRequestHeader('Content-Length', '30')
+	})
+
+	expect(bodyless.headers['content-length']).toBeUndefined()
+})
+
+it('stops reading the body of a redirect that is too large to drain', async () => {
+	let sent = 0
+	let redirectClosed = false
+	const url = await listen((req, res) => {
+		if (req.url === '/final') {
+			setTimeout(() => res.end('done'), 200)
+			return
+		}
+		res.on('close', () => (redirectClosed = true))
+		res.writeHead(302, { location: '/final' })
+		const chunk = Buffer.alloc(64 * 1024)
+		const write = (): void => {
+			while (!res.destroyed && sent < 100_000_000) {
+				sent += chunk.length
+				if (!res.write(chunk)) {
+					res.once('drain', write)
+					return
+				}
+			}
+		}
+		write()
+	})
+	const xhr = new XMLHttpRequest({ maxResponseSize: 1000 })
+	xhr.open('GET', url)
+
+	await send(xhr, false)
+
+	expect(xhr.responseText).toBe('done')
+	expect(redirectClosed).toBe(true)
+	expect(sent).toBeLessThan(50_000_000)
+})
+
+it('stops the first upload when it is redirected before it is complete', async () => {
+	const body = Buffer.alloc(8 * 1024 * 1024)
+	let firstReceived = 0
+	let secondReceived = 0
+	const url = await listen((req, res) => {
+		if (req.url === '/final') {
+			req.on('data', (chunk: Buffer) => (secondReceived += chunk.length))
+			req.on('end', () => res.end('done'))
+			return
+		}
+		res.writeHead(307, { location: '/final' })
+		res.flushHeaders()
+		req.on('data', (chunk: Buffer) => (firstReceived += chunk.length))
+		req.on('error', () => {})
+	})
+	const xhr = new XMLHttpRequest()
+	const events: string[] = []
+	for (const type of ['load', 'error', 'loadend']) {
+		xhr.upload.addEventListener(type, () => events.push(`${type} ${secondReceived > 0}`))
+	}
+	xhr.open('POST', url)
+
+	await send(xhr, false, body)
+
+	expect(xhr.responseText).toBe('done')
+	expect(secondReceived).toBe(body.length)
+	expect(firstReceived).toBeLessThan(body.length)
+	expect(events).toEqual(['load true', 'loadend true'])
+})
+
+it.each([
+	['HEAD', 200],
+	['GET', 204],
+	['GET', 205],
+	['GET', 304],
+])('has no document or body for %s with status %i', async (method, status) => {
+	const url = await listen((_req, res) => {
+		res.writeHead(status, { 'content-type': 'text/xml' })
+		res.end()
+	})
+	const xmlParser = vi.fn<() => Document>(() => ({}) as Document)
+	const xhr = new XMLHttpRequest({ xmlParser })
+	xhr.open(method, url)
+
+	await send(xhr, false)
+
+	expect(xhr.status).toBe(status)
+	expect(xhr.responseXML).toBeNull()
+	expect(xmlParser).not.toHaveBeenCalled()
+})
+
+it.runIf(process.platform === 'linux')('limits files that report a size of 0', async () => {
+	const xhr = new XMLHttpRequest({ allowFileSystemResources: true, maxResponseSize: 10 })
+	xhr.open('GET', 'file:///proc/cpuinfo')
+
+	await expectNetworkError(xhr, false)
+})

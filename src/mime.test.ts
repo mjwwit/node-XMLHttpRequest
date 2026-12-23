@@ -19,10 +19,12 @@ it('parses quoted MIME parameters and rewrites existing charset only', () => {
 })
 
 it('incomplete UTF-8 is withheld while loading and replaced only at end', () => {
-	const bytes = Buffer.from([0x61, 0xe2])
+	const response = new ResponseData({})
+	response.overrideMime('text/plain')
+	response.append(Buffer.from([0x61, 0xe2]))
 
-	expect(decodeText(bytes, 'utf-8', {}, false)).toBe('a')
-	expect(decodeText(bytes, 'utf-8', {}, true)).toBe('a�')
+	expect(response.text(3)).toBe('a')
+	expect(response.text(4)).toBe('a�')
 })
 
 it('HTML parsing requires document response type; XML default remains available', () => {
@@ -34,6 +36,7 @@ it('HTML parsing requires document response type; XML default remains available'
 		statusText: 'OK',
 		headers: { 'content-type': 'text/html' },
 		expectedLength: 0,
+		nullBody: false,
 	}
 	response.bytes = Buffer.from('<html/>')
 
@@ -67,11 +70,15 @@ it('uses the extracted Content-Type for the response MIME type and charset', () 
 		statusText: 'OK',
 		headers: { 'content-type': 'text/plain;charset=windows-1252, text/plain' },
 		expectedLength: 0,
+		nullBody: false,
 	}
 	response.bytes = Buffer.from([0xe9])
 
-	expect(response.mime).toBe('text/plain;charset=windows-1252')
 	expect(response.text(4)).toBe('é')
+
+	response.type = 'blob'
+
+	expect((response.value(4) as Blob).type).toBe('text/plain;charset=windows-1252')
 })
 
 it.each([
@@ -91,6 +98,7 @@ it.each([
 		statusText: 'OK',
 		headers: { 'content-type': contentType },
 		expectedLength: 0,
+		nullBody: false,
 	}
 	response.bytes = Buffer.from('<x/>')
 

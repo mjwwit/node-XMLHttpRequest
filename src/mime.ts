@@ -1,4 +1,5 @@
 import { MIMEType } from 'node:util'
+import { trimCharacters } from './trim.js'
 
 export const parseMime = (value: string): MIMEType | null => {
 	try {
@@ -74,4 +75,4 @@ const splitHeaderValue = (value: string): string[] => {
 	return values
 }
 
-const trimTabsAndSpaces = (value: string): string => value.replace(/^[\t ]+|[\t ]+$/g, '')
+const trimTabsAndSpaces = (value: string): string => trimCharacters(value, '\t ')

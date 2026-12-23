@@ -1,7 +1,16 @@
 import type { MessagePort } from 'node:worker_threads'
 import type { RequestData, Result } from './transport.js'
 
-export type SyncReply = { ok: true; result: Result } | { ok: false; name: string; message: string }
+export type SyncReply = { ok: true; result: Result } | SyncFailure
+
+export interface SyncFailure {
+	ok: false
+	name: string
+	message: string
+	cause: unknown
+	/** The cause's `code`, which posting the error to another thread drops. */
+	code: unknown
+}
 
 export interface WorkerInput {
 	data: RequestData

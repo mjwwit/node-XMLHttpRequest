@@ -1,4 +1,4 @@
-import type { MIMEType } from 'node:util'
+import { MIMEType } from 'node:util'
 import {
 	declarationLimit,
 	htmlEncoding,
@@ -50,16 +50,8 @@ export class ResponseData {
 		return this.#headers
 	}
 
-	get mimeOverride(): string {
-		return this.#mimeOverride?.toString() ?? ''
-	}
-
-	set mimeOverride(mime: string) {
-		this.#mimeOverride = parseMime(mime)
-	}
-
-	get mime(): string {
-		return (this.#mimeOverride ?? this.#responseMime)?.toString() ?? 'text/xml'
+	overrideMime(mime: string): void {
+		this.#mimeOverride = parseMime(mime) ?? new MIMEType('application/octet-stream')
 	}
 
 	get size(): number {
@@ -125,9 +117,7 @@ export class ResponseData {
 
 		if (typeof this.#options.textDecoder === 'function') {
 			const encoding = this.#encoding(state === ReadyState.DONE)
-			return encoding === null
-				? ''
-				: decodeText(this.bytes, encoding, this.#options, state === ReadyState.DONE)
+			return encoding === null ? '' : decodeText(this.bytes, encoding, this.#options)
 		}
 
 		return this.#decodeNewText(state === ReadyState.DONE)
@@ -138,7 +128,7 @@ export class ResponseData {
 			throw invalidState('responseXML is only available for document responses')
 		}
 
-		if (state !== ReadyState.DONE || this.#head === null || !this.#parsesAsDocument()) {
+		if (state !== ReadyState.DONE || !this.#hasBody() || !this.#parsesAsDocument()) {
 			return null
 		}
 
@@ -154,7 +144,7 @@ export class ResponseData {
 			case 'arraybuffer':
 				return this.#arrayBuffer()
 			case 'blob':
-				return new Blob(this.#chunks, { type: this.mime })
+				return new Blob(this.#chunks, { type: this.#mime().toString() })
 			case 'json':
 				return this.#json()
 			case 'document':
@@ -179,13 +169,17 @@ export class ResponseData {
 		}
 	}
 
+	#hasBody(): boolean {
+		return this.#head !== null && !this.#head.nullBody
+	}
+
+	#mime(): MIMEType {
+		return this.#mimeOverride ?? this.#responseMime ?? defaultMime
+	}
+
 	/** XML MIME types always parse; HTML only for `responseType = "document"`. */
 	#parsesAsDocument(): boolean {
-		const mime = parseMime(this.mime)
-		if (mime === null) {
-			return false
-		}
-
+		const mime = this.#mime()
 		return isXmlMime(mime) || (this.type === 'document' && isHtmlMime(mime))
 	}
 
@@ -205,20 +199,29 @@ export class ResponseData {
 		if (charset != null && encodingFor(charset) !== null) {
 			return charset
 		}
-
-		const mime = parseMime(this.mime)
-		if (mime !== null && isXmlMime(mime) && this.type !== 'text') {
-			const leadingBytes = this.#leadingBytes(declarationLimit)
-			return !final && mayDeclareXmlEncoding(leadingBytes)
-				? null
-				: (xmlEncoding(leadingBytes) ?? charset ?? 'utf-8')
+		if (!final && this.#mayDeclareXmlEncoding()) {
+			return null
 		}
 
-		if (mime !== null && isHtmlMime(mime) && this.type === 'document') {
-			return htmlEncoding(this.#leadingBytes(declarationLimit)) ?? charset ?? 'utf-8'
+		return this.#declaredEncoding() ?? charset ?? 'utf-8'
+	}
+
+	#mayDeclareXmlEncoding(): boolean {
+		return this.#usesXmlEncoding() && mayDeclareXmlEncoding(this.#leadingBytes(declarationLimit))
+	}
+
+	#declaredEncoding(): string | null {
+		if (this.#usesXmlEncoding()) {
+			return xmlEncoding(this.#leadingBytes(declarationLimit))
 		}
 
-		return charset ?? 'utf-8'
+		return this.type === 'document' && isHtmlMime(this.#mime())
+			? htmlEncoding(this.#leadingBytes(declarationLimit))
+			: null
+	}
+
+	#usesXmlEncoding(): boolean {
+		return this.type !== 'text' && isXmlMime(this.#mime())
 	}
 
 	#decodeNewText(final: boolean): string {
@@ -285,3 +288,6 @@ export class ResponseData {
 }
 
 const byteOrderMarkLimit = 3
+
+/** The standard's MIME type for a response without a valid `Content-Type`. */
+const defaultMime = new MIMEType('text/xml')

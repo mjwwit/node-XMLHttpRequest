@@ -662,7 +662,7 @@ it('fires no upload events for a data: URL, which never transmits the body', asy
 	expect(events).toEqual(['loadstart', 'load', 'loadend'])
 })
 
-it('terminates an incomplete upload when the server responds early', async () => {
+it('ends an incomplete upload without upload events when the server responds early', async () => {
 	const xhr = new XMLHttpRequest()
 	const events: string[] = []
 	for (const type of ['loadstart', 'progress', 'load', 'error', 'loadend']) {
@@ -673,7 +673,96 @@ it('terminates an incomplete upload when the server responds early', async () =>
 	await send(xhr, false, Buffer.alloc(32 * 1024 * 1024))
 
 	expect(xhr.status).toBe(413)
-	expect(events.filter((type) => type !== 'progress')).toEqual(['loadstart', 'error', 'loadend'])
+	expect(events.filter((type) => type !== 'progress')).toEqual(['loadstart'])
+})
+
+it('reports every upload as done when the server answers the complete body at once', async () => {
+	const outcomes = await Promise.all(
+		Array.from({ length: 100 }, async () => {
+			const xhr = new XMLHttpRequest()
+			const events: string[] = []
+			for (const type of ['load', 'error', 'loadend']) {
+				xhr.upload.addEventListener(type, () => events.push(type))
+			}
+			xhr.open('POST', url + '/echo')
+
+			await send(xhr, false, Buffer.alloc(70_000))
+
+			return events.join()
+		}),
+	)
+
+	expect(new Set(outcomes)).toEqual(new Set(['load,loadend']))
+})
+
+it.each([
+	['deleted', (path: string) => rmSync(path)],
+	['changed', (path: string) => writeFileSync(path, 'other')],
+])('fails when the file behind a Blob body was %s', async (_, change) => {
+	const directory = mkdtempSync(join(tmpdir(), 'xhr-blob-test-'))
+	try {
+		const path = join(directory, 'body')
+		writeFileSync(path, Buffer.alloc(100_000))
+		const body = await openAsBlob(path)
+		change(path)
+		const xhr = new XMLHttpRequest()
+		const events = recordEvents(xhr)
+		xhr.open('POST', url + '/echo')
+
+		await send(xhr, false, body)
+
+		expect(events.slice(-2)).toEqual(['error(0,0,false)', 'loadend(0,0,false)'])
+	} finally {
+		rmSync(directory, { recursive: true, force: true })
+	}
+})
+
+it('fires loadend after a load listener reopens the request', async () => {
+	const xhr = new XMLHttpRequest()
+	const events = recordEvents(xhr)
+	xhr.addEventListener('load', () => xhr.open('GET', url + '/text'), { once: true })
+	xhr.open('GET', url + '/text')
+
+	await send(xhr, false)
+
+	expect(events.slice(-3).map((event) => String(event).replace(/\(.*/, ''))).toEqual([
+		'load',
+		'1',
+		'loadend',
+	])
+})
+
+it('converts the body before checking the state, as Web IDL requires', async () => {
+	const xhr = new XMLHttpRequest()
+	xhr.open('POST', url + '/hang')
+	const body = {
+		toString: () => {
+			xhr.open('POST', url + '/echo')
+			return 'converted'
+		},
+	}
+
+	await send(xhr, false, body as unknown as string)
+
+	expect(echo(xhr).body).toBe('converted')
+
+	xhr.open('POST', url + '/echo')
+	const reentrantBody = { toString: () => (xhr.send('first'), 'second') }
+
+	expect(() => xhr.send(reentrantBody as unknown as string)).toThrow(
+		expect.objectContaining({ name: 'InvalidStateError' }),
+	)
+	xhr.abort()
+})
+
+it.each([
+	['a SharedArrayBuffer', new SharedArrayBuffer(3)],
+	['a view of one', new Uint8Array(new SharedArrayBuffer(3))],
+])('refuses %s as body', (_, body) => {
+	const xhr = new XMLHttpRequest()
+	xhr.open('POST', url + '/echo')
+
+	expect(() => xhr.send(body as unknown as string)).toThrow(TypeError)
 })
 
 it('emits progress per chunk and a final progress before DONE, then load and loadend', async () => {

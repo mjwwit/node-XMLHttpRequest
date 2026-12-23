@@ -2,9 +2,10 @@ import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { Agent } from 'node:http'
-import { Agent as HttpsAgent } from 'node:https'
+import https, { Agent as HttpsAgent } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createSecureContext } from 'node:tls'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isMarkedAsUntransferable, Worker } from 'node:worker_threads'
 import { gzipSync } from 'node:zlib'
@@ -67,6 +68,32 @@ it('fails instead of bypassing a custom agent when a redirect changes the scheme
 })
 
 it.each([
+	[
+		'an agent with a secureContext',
+		() => ({
+			agent: new HttpsAgent({ secureContext: createSecureContext(clientCertificateOptions()) }),
+		}),
+	],
+	[
+		'a global agent with a certificate',
+		() => {
+			https.globalAgent = new HttpsAgent(clientCertificateOptions())
+			return {}
+		},
+	],
+])('refuses redirects to another origin with %s', async (_, options) => {
+	const originalAgent = https.globalAgent
+	try {
+		const xhr = new XMLHttpRequest({ ...options(), rejectUnauthorized: false })
+		xhr.open('GET', tlsURL + crossOriginTLSPath())
+
+		await expectNetworkError(xhr, false)
+	} finally {
+		https.globalAgent = originalAgent
+	}
+})
+
+it.each([
 	['refuses', 'another origin', () => crossOriginTLSPath(), 0],
 	['follows', 'the same origin', () => '/redirect', 200],
 ])('%s redirects to %s with a client certificate agent', async (_, __, path, expectedStatus) => {
@@ -112,7 +139,14 @@ it.each(['/text', '/binary', '/gzip'])(
 	'returns %s response bytes in a buffer the sync worker can transfer',
 	async (path) => {
 		const result = await performRequest(
-			{ url: url + path, method: 'GET', headers: {}, body: noBody, options: normalizeOptions({}) },
+			{
+				url: url + path,
+				method: 'GET',
+				headers: {},
+				headerNames: {},
+				body: noBody,
+				options: normalizeOptions({}),
+			},
 			new AbortController().signal,
 		)
 
@@ -249,6 +283,8 @@ describe.each([false, true])('sync=%s', (sync) => {
 		['an empty zstd body', 'codings=zstd&empty', ''],
 		['raw deflate', 'codings=deflate&raw', 'compressed ✓'],
 		['a newline after the gzip trailer', 'codings=gzip&trailing', 'compressed ✓'],
+		['a newline after deflate data', 'codings=deflate&trailing', 'compressed ✓'],
+		['a newline after raw deflate data', 'codings=deflate&raw&trailing', 'compressed ✓'],
 		['identity in the coding list', 'codings=gzip,identity', 'compressed ✓'],
 		['five codings', 'codings=gzip,br,gzip,deflate,zstd', 'compressed ✓'],
 	])('accepts %s, as browsers do', async (_, query, text) => {
