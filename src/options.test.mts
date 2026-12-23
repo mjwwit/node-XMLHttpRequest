@@ -177,43 +177,23 @@ it.each(['value', 'accessor', 'response accessor'])(
 )
 
 it.each([
-	[undefined, Infinity],
-	[0, 0],
-	[1024, 1024],
-	[Infinity, Infinity],
-	[-1, Infinity],
-	[Number.NaN, Infinity],
-	['1024', Infinity],
-])('normalizes maxResponseSize %s to %s', (maxResponseSize, expected) => {
-	const options = maxResponseSize === undefined ? {} : { maxResponseSize }
-
-	expect(normalizeOptions(options as Options).maxResponseSize).toBe(expected)
-})
-
-it.each([
-	[undefined, 20],
-	[0, 0],
-	[5, 5],
-	[-1, 20],
-	[1.5, 20],
-	[Infinity, 20],
-	[Number.NaN, 20],
-	['5', 20],
-])('normalizes maxRedirects %s to %s', (maxRedirects, expected) => {
-	const options = maxRedirects === undefined ? {} : { maxRedirects }
-
-	expect(normalizeOptions(options as Options).maxRedirects).toBe(expected)
-})
-
-it.each([
-	[undefined, 'all'],
-	['all', 'all'],
-	['no-downgrade', 'no-downgrade'],
-	['none', 'none'],
-	['unknown', 'all'],
-	[false, 'all'],
-])('normalizes followRedirects %s to %s', (followRedirects, expected) => {
-	const options = followRedirects === undefined ? {} : { followRedirects }
-
-	expect(normalizeOptions(options as Options).followRedirects).toBe(expected)
+	['maxResponseSize', Infinity, [0, 1024, Infinity], [-1, Number.NaN, '1024', null]],
+	['maxRedirects', 20, [0, 5], [-1, 1.5, Infinity, Number.NaN, '5', null]],
+	['followRedirects', 'all', ['all', 'no-downgrade', 'none'], ['no-downgrades', false, null]],
+	['syncPolicy', 'warn', ['warn', 'enabled', 'disabled'], ['disable', '', false, null]],
+	['rejectUnauthorized', true, [true, false], ['false', 0]],
+	['allowFileSystemResources', false, [true, false], ['false', 1]],
+	['disableHeaderCheck', undefined, [true, false], ['false', 1]],
+	['autoUnref', undefined, [true, false], ['false', 1]],
+] as const)('validates %s', (key, defaultValue, valid, invalid) => {
+	expect(normalizeOptions({})[key]).toBe(defaultValue)
+	expect(normalizeOptions({ [key]: undefined })[key]).toBe(defaultValue)
+	for (const value of valid) {
+		expect(normalizeOptions({ [key]: value })[key]).toBe(value)
+	}
+	for (const value of invalid) {
+		expect(() => new XMLHttpRequest({ [key]: value })).toThrow(
+			new RegExp(`^Invalid option ${key}: expected `),
+		)
+	}
 })
