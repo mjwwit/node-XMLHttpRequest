@@ -5,7 +5,13 @@ import { createServer as createRawServer, type AddressInfo } from 'node:net'
 import { Readable } from 'node:stream'
 import { TLSSocket } from 'node:tls'
 import { parentPort } from 'node:worker_threads'
-import { brotliCompressSync, deflateSync, gzipSync, zstdCompressSync } from 'node:zlib'
+import {
+	brotliCompressSync,
+	deflateRawSync,
+	deflateSync,
+	gzipSync,
+	zstdCompressSync,
+} from 'node:zlib'
 
 const storage = new Map<string, { chunks: Buffer[]; length: number }>()
 const sockets = new WeakMap<IncomingMessage['socket'], number>()
@@ -277,7 +283,7 @@ const encodedResponse = (res: ServerResponse, url: URL): void => {
 				bytes = gzipSync(bytes)
 				break
 			case 'deflate':
-				bytes = deflateSync(bytes)
+				bytes = url.searchParams.has('raw') ? deflateRawSync(bytes) : deflateSync(bytes)
 				break
 			case 'br':
 				bytes = brotliCompressSync(bytes)
@@ -294,6 +300,12 @@ const encodedResponse = (res: ServerResponse, url: URL): void => {
 
 	if (url.searchParams.get('corrupt') === 'outer') {
 		bytes = Buffer.from('corrupt')
+	}
+	if (url.searchParams.has('empty')) {
+		bytes = Buffer.alloc(0)
+	}
+	if (url.searchParams.has('trailing')) {
+		bytes = Buffer.concat([bytes, Buffer.from('\n')])
 	}
 
 	res.writeHead(Number(url.searchParams.get('status') ?? 200), {
