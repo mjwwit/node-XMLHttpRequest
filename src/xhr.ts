@@ -127,6 +127,7 @@ export class XMLHttpRequest extends RequestEventTarget<
 	#credentials = false
 	#generation = 0
 	#uploadComplete = true
+	#uploadLoaded = 0
 	#uploadListeners = false
 
 	/** Creates an XHR client with optional Node-specific transport, parsing and decoding options. */
@@ -499,6 +500,7 @@ export class XMLHttpRequest extends RequestEventTarget<
 		this.#controller = controller
 		this.#startedAt = performance.now()
 		this.#uploadComplete = data.body.content === null || !isHttpURL(new URL(data.url))
+		this.#uploadLoaded = 0
 		this.#uploadListeners = hasProgressListeners(this.upload)
 		fireProgressEvent(this, 'loadstart')
 
@@ -551,7 +553,9 @@ export class XMLHttpRequest extends RequestEventTarget<
 	}
 
 	#onUploadProgress(generation: number, loaded: number, total: number): void {
-		if (this.#isCurrent(generation) && !this.#uploadComplete) {
+		const advanced = loaded > this.#uploadLoaded
+		if (this.#isCurrent(generation) && !this.#uploadComplete && advanced) {
+			this.#uploadLoaded = loaded
 			this.#fireUpload('progress', loaded, total)
 		}
 	}

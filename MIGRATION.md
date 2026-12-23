@@ -19,7 +19,7 @@ Version 5 is a TypeScript rewrite. Where version 4 had its own behavior, version
 
 - **`file:` URLs are off.** `allowFileSystemResources` now defaults to `false` (was `true`). Set it to `true` to read local files; only GET requests and regular files are allowed.
 - **Responses are decompressed.** Requests send `Accept-Encoding`, and gzip, deflate, Brotli and Zstandard responses are decoded, like `fetch`. To get the raw bytes, set `disableHeaderCheck: true` and an `Accept-Encoding: identity` request header.
-- **Connections are reused.** Requests without an `agent` option use Node's global HTTP(S) agent, which keeps connections alive. Version 4 used `agent: false`, a new connection per request. Pass `agent: false` to keep that behavior.
+- **Connections are reused.** Requests without an `agent` option use Node's global HTTP(S) agent, which keeps connections alive. Version 4 used `agent: false`, a new connection per request. Pass `agent: false` to keep that behavior. If the server drops a reused connection, `GET`, `HEAD`, `OPTIONS`, `PUT` and `DELETE` requests are sent again; other methods fail with a network error.
 - **Invalid options throw.** The constructor throws a `TypeError` for an invalid boolean, `followRedirects`, `maxRedirects`, `maxResponseSize` or `syncPolicy` value, so a mistake can't turn a protection off. `maxRedirects` must be a non-negative integer: version 4 accepted `Infinity`, turned negative numbers into 0 and used 20 for anything that is not a number.
 - **Synchronous warning.** With `syncPolicy: "warn"`, the warning is a `DeprecationWarning` with code `XHR_SYNC`, emitted through `process.emitWarning` once per process, instead of a message on every synchronous `open()`.
 
