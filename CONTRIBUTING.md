@@ -17,7 +17,7 @@ Thanks for helping improve xmlhttprequest-ssl. Bug reports, fixes and tests are 
 
 ## Development
 
-Use Node 24.14.1 or later (`.node-version` names the version CI checks with) and pnpm 12 (the exact version is pinned in `package.json`; [Corepack](https://nodejs.org/api/corepack.html) or `npm install --global pnpm` install it).
+Use Node 24.22.3 or later on Node 24, or 26.13.1 or later (`.node-version` names the version CI checks with) and pnpm 12 (the exact version is pinned in `package.json`; [Corepack](https://nodejs.org/api/corepack.html) or `npm install --global pnpm` install it).
 
 ```sh
 pnpm install --frozen-lockfile

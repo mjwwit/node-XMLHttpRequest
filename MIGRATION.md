@@ -4,7 +4,7 @@ Version 5 is a TypeScript rewrite. Where version 4 had its own behavior, version
 
 ## Requirements and imports
 
-- Node.js 24.14.1 or later is required (was 13), and 25.8.2 or later on Node.js 25.
+- Node.js 24.22.3 or later on Node.js 24, or 26.13.1 or later, is required (was 13).
 - The `xmlhttprequest-ssl/lib/XMLHttpRequest` deep import is gone, and internal paths are no longer importable. Import the package itself:
 
   ```js

@@ -15,7 +15,7 @@ Use it to run code written against the browser XHR API in Node. For new code, pr
 npm install xmlhttprequest-ssl
 ```
 
-Requires Node.js 24.14.1 or later. On Node.js 25, 25.8.2 or later: earlier versions can crash on a crafted response header (CVE-2026-21710).
+Requires Node.js 24.22.3 or later on Node.js 24, or 26.13.1 or later. Earlier versions can reuse an HTTPS connection opened with other TLS options (CVE-2026-123877).
 
 ## Usage
 

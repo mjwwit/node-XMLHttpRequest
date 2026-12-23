@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Node.js 24.22.3 or later is required on Node.js 24, and 26.13.1 or later otherwise.
+
+### Removed
+
+- Support for Node.js 24.14.1 to 24.22.2 and 25.8.2 to 26.13.0.
+
+### Security
+
+- The supported Node.js versions no longer include those that can reuse an HTTPS connection opened with other TLS options, such as a different client certificate passphrase (CVE-2026-123877).
+
 ## [5.0.0] - 2026-12-23
 
 A TypeScript rewrite that follows the XMLHttpRequest Standard. See [MIGRATION.md](MIGRATION.md) for the breaking changes.
