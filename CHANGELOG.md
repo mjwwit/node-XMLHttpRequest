@@ -15,10 +15,12 @@ A TypeScript rewrite that follows the XMLHttpRequest Standard. See [MIGRATION.md
 - Request bodies: `URLSearchParams`, `Blob`, `FormData`, array buffer views and, with `documentSerializer`, `Document`.
 - Decoding of gzip, deflate, Brotli and Zstandard responses, accepting empty, truncated and raw-deflate bodies like browsers.
 - Options `followRedirects`, `maxResponseSize` and `documentSerializer`.
+- The `xmlhttprequest-ssl:error` diagnostics channel, which reports why an asynchronous request failed. Synchronous requests throw errors with a `cause`.
+- `@types/node` as an optional peer dependency.
 
 ### Changed
 
-- Node.js 24 or later is required.
+- Node.js 24.14.1 or later is required, and 25.8.2 or later on Node.js 25.
 - `file:` URLs are disabled by default (`allowFileSystemResources: false`) and limited to GET requests for regular files.
 - Errors, events, header handling and response decoding follow the standard; see [MIGRATION.md](MIGRATION.md).
 - Synchronous requests run in a worker thread instead of a spawned child process, and support `timeout`.
@@ -28,15 +30,17 @@ A TypeScript rewrite that follows the XMLHttpRequest Standard. See [MIGRATION.md
 ### Removed
 
 - The `xmlhttprequest-ssl/lib/XMLHttpRequest` deep import.
-- Support for Node.js versions below 24.
+- Support for Node.js versions below 24.14.1 and for 25.0 to 25.8.1.
 
 ### Security
 
-- Cross-origin redirects drop `Authorization`, `Proxy-Authorization`, `Cookie`, URL credentials and client certificates, and fail when a custom HTTPS `agent` carries a client certificate.
+- Cross-origin redirects drop `Authorization`, `Proxy-Authorization`, `Cookie`, URL credentials and client certificates, and fail when an HTTPS agent carries a client certificate or a `secureContext`.
 - Responses with more than five chained content codings fail, so a crafted `Content-Encoding` header cannot allocate unbounded decompressors.
 - Redirects to URLs with credentials across origins, and to schemes other than `http:` and `https:`, fail.
+- Invalid option values throw a `TypeError` instead of falling back to a permissive default.
+- `Content-Length` and `Transfer-Encoding` request headers are always ignored, so they cannot corrupt other requests on a shared connection.
 - CR, LF and NUL in header names and values are always rejected.
-- Releases are published from CI through npm trusted publishing with provenance. The tested tarball is built in a job without publishing rights.
+- Releases are published from CI through npm trusted publishing with provenance. The published tarball is the one the tests verified, built in a job without publishing rights.
 
 ## Earlier versions
 

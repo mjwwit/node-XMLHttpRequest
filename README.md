@@ -15,7 +15,7 @@ Use it to run code written against the browser XHR API in Node. For new code, pr
 npm install xmlhttprequest-ssl
 ```
 
-Requires Node.js 24 or later.
+Requires Node.js 24.14.1 or later. On Node.js 25, 25.8.2 or later: earlier versions can crash on a crafted response header (CVE-2026-21710).
 
 ## Usage
 
@@ -57,7 +57,7 @@ const { XMLHttpRequest: Same } = require('xmlhttprequest-ssl')
 
 ### TypeScript
 
-Types are included. They are built on TypeScript's DOM declarations, so the instance is assignable to the global `XMLHttpRequest` type. Add the DOM libraries and Node's types to your `tsconfig.json`:
+Types are included. They are built on TypeScript's DOM declarations, so the instance is assignable to the global `XMLHttpRequest` type. Install `@types/node` for your Node.js version (an optional peer dependency, needed for TypeScript only), and add the DOM libraries and Node's types to your `tsconfig.json`:
 
 ```json
 {
@@ -86,11 +86,26 @@ The instance follows the [XMLHttpRequest Standard](https://xhr.spec.whatwg.org/)
 
 - Requests send `Accept: */*` and `User-Agent: node-XMLHttpRequest` unless you set them. Body types get the standard default `Content-Type`, such as `text/plain;charset=UTF-8` for strings.
 - Like `fetch`, requests send `Accept-Encoding: gzip, deflate` (plus `br, zstd` over HTTPS), and gzip, deflate, Brotli and Zstandard responses are decoded. As in browsers, empty, truncated and raw-deflate bodies decode. Like Node's `fetch`, a response with more than five chained codings is a network error.
-- Redirects follow the Fetch method and body rules: 303, and 301/302 after POST, become GET. Cross-origin redirects drop `Authorization`, `Proxy-Authorization`, `Cookie`, URL credentials and client certificates; a custom HTTPS `agent` that carries a client certificate makes them fail instead. Redirects only go to `http:` and `https:` URLs.
+- Redirects follow the Fetch method and body rules: 303, and 301/302 after POST, become GET. Cross-origin redirects drop `Authorization`, `Proxy-Authorization`, `Cookie`, URL credentials and client certificates; an HTTPS agent, custom or global, that carries a client certificate or a `secureContext` makes them fail instead. Redirects only go to `http:` and `https:` URLs.
 - Response text is decoded with the byte order mark's encoding, else the `charset` from `overrideMimeType()` or `Content-Type`, else the encoding an XML document declares (or, for `"document"` responses, an HTML `<meta>` tag), else UTF-8.
 - `Set-Cookie` response headers are hidden, as in browsers.
 - This is a server-side client: CORS is not enforced, there is no cookie jar, and `withCredentials` is validated and stored but has no effect.
 - Requests use Node's global HTTP(S) agent by default, which keeps connections alive.
+
+### Failure reasons
+
+As in browsers, the `error` event doesn't say what went wrong. For logging and debugging, subscribe to the `xmlhttprequest-ssl:error` [diagnostics channel](https://nodejs.org/api/diagnostics_channel.html), which gets a message just before the `error` event of an asynchronous request:
+
+```ts
+import { subscribe } from 'node:diagnostics_channel'
+
+subscribe('xmlhttprequest-ssl:error', (message) => {
+	const { method, url, error } = message as { method: string; url: string; error: unknown }
+	console.error(`${method} ${url} failed`, error)
+})
+```
+
+The message also holds the `XMLHttpRequest` instance as `xhr`. `url` is the URL passed to `open()`, without credentials but with its query string. Timeouts and aborts have their own events and are not published. Synchronous requests throw instead, with the reason as `cause`.
 
 ## Synchronous requests
 
@@ -106,8 +121,8 @@ A worker thread runs the request with the same transport as asynchronous request
 
 - **Blocking:** a synchronous request blocks the calling event loop, so a server on that same event loop can never answer it. Run local test servers in another process or worker.
 - **Policy:** `syncPolicy: "warn"` (the default) allows synchronous requests and emits one `DeprecationWarning` (code `XHR_SYNC`) per process. `"enabled"` allows them silently. `"disabled"` makes synchronous `send()` throw a `NetworkError`.
-- **Errors:** failures throw a `NetworkError` or `TimeoutError` `DOMException` and fire no `error`, `timeout` or `loadend` events.
-- **Timeouts:** `timeout = 0` sets no deadline. Separately, the request fails with a `NetworkError` if the worker does not start within 5 seconds or stops responding for 5 seconds, and at once if the worker exits.
+- **Errors:** failures throw a `NetworkError` or `TimeoutError` `DOMException` and fire no `error`, `timeout` or `loadend` events. The underlying error, such as one with code `ECONNREFUSED`, is its `cause`.
+- **Timeouts:** `timeout = 0` sets no deadline. Separately, the request fails with a `NetworkError` if the worker does not start within 5 seconds or stops responding for 5 seconds, and at once if the worker exits. Time during which the whole process is paused doesn't count towards these 5 seconds.
 - **Worker rules:** Node applies the XHR rules for workers on every thread, so synchronous requests support `timeout` and all response types.
 - **Limits:** a custom `agent` instance cannot cross the worker boundary, so synchronous requests with one throw. Parser, decoder and serializer hooks run on the calling thread.
 - **Worker state:** the worker has its own module instances. Command-line flags (such as `--use-env-proxy`) and environment variables (such as `NODE_EXTRA_CA_CERTS`) apply to it, but changes made at runtime on the calling thread do not, such as replacing `http.globalAgent`, calling `tls.setDefaultCACertificates()` or patching Node modules.
@@ -115,24 +130,24 @@ A worker thread runs the request with the same transport as asynchronous request
 
 ## Options
 
-Pass Node-specific options to the constructor: `new XMLHttpRequest(options)`.
+Pass Node-specific options to the constructor: `new XMLHttpRequest(options)`. An invalid value for a boolean, `followRedirects`, `maxRedirects`, `maxResponseSize` or `syncPolicy` option throws a `TypeError`.
 
-| Option                                              | Default       | Behavior                                                                                         |
-| --------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------ |
-| `pfx`, `key`, `passphrase`, `cert`, `ca`, `ciphers` | unset         | Node [TLS options](https://nodejs.org/api/https.html#httpsrequestoptions-callback)               |
-| `rejectUnauthorized`                                | `true`        | Verify TLS certificates                                                                          |
-| `agent`                                             | global agent  | Node HTTP(S) `Agent`; custom instances work for asynchronous requests only                       |
-| `autoUnref`                                         | `false`       | Unref request sockets and timers so they don't keep the process alive                            |
-| `allowFileSystemResources`                          | `false`       | Allow GET requests to read regular files through `file:` URLs                                    |
-| `followRedirects`                                   | `"all"`       | `"all"`, `"no-downgrade"` (refuse HTTPS to HTTP redirects) or `"none"` (return the 3xx response) |
-| `maxRedirects`                                      | `20`          | Maximum number of redirects to follow                                                            |
-| `maxResponseSize`                                   | `Infinity`    | Maximum decoded response size in bytes; larger responses fail with a network error               |
-| `origin`                                            | unset         | Base URL for relative request URLs                                                               |
-| `syncPolicy`                                        | `"warn"`      | `"warn"`, `"enabled"` or `"disabled"`; see [Synchronous requests](#synchronous-requests)         |
-| `disableHeaderCheck`                                | `false`       | Allow headers that browsers forbid, such as `Host` and `Cookie`                                  |
-| `xmlParser`                                         | unset         | `(text: string) => Document \| null`; parses XML and HTML responses                              |
-| `documentSerializer`                                | unset         | `(document: Document) => string`; required for `send(document)`                                  |
-| `textDecoder`                                       | `TextDecoder` | `(buffer: Buffer, encoding: string) => string`; decodes response text                            |
+| Option                                              | Default       | Behavior                                                                                                         |
+| --------------------------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `pfx`, `key`, `passphrase`, `cert`, `ca`, `ciphers` | unset         | Node [TLS options](https://nodejs.org/api/https.html#httpsrequestoptions-callback)                               |
+| `rejectUnauthorized`                                | `true`        | Verify TLS certificates                                                                                          |
+| `agent`                                             | global agent  | Node HTTP(S) `Agent`; custom instances work for asynchronous requests only                                       |
+| `autoUnref`                                         | `false`       | Unref request sockets and timers so they don't keep the process alive                                            |
+| `allowFileSystemResources`                          | `false`       | Allow GET requests to read regular files through `file:` URLs                                                    |
+| `followRedirects`                                   | `"all"`       | `"all"`, `"no-downgrade"` (refuse HTTPS to HTTP redirects) or `"none"` (return the 3xx response)                 |
+| `maxRedirects`                                      | `20`          | Maximum number of redirects to follow                                                                            |
+| `maxResponseSize`                                   | `Infinity`    | Maximum decoded response size in bytes; larger responses fail with a network error                               |
+| `origin`                                            | unset         | Base URL for relative request URLs                                                                               |
+| `syncPolicy`                                        | `"warn"`      | `"warn"`, `"enabled"` or `"disabled"`; see [Synchronous requests](#synchronous-requests)                         |
+| `disableHeaderCheck`                                | `false`       | Allow headers that browsers forbid, such as `Host` and `Cookie`, but not `Content-Length` or `Transfer-Encoding` |
+| `xmlParser`                                         | unset         | `(text: string) => Document \| null`; parses XML and HTML responses                                              |
+| `documentSerializer`                                | unset         | `(document: Document) => string`; required for `send(document)`                                                  |
+| `textDecoder`                                       | `TextDecoder` | `(buffer: Buffer, encoding: string) => string`; decodes response text                                            |
 
 Node has no DOM, so `responseXML` and `"document"` responses are `null` without `xmlParser`, and sending a `Document` without `documentSerializer` throws a `TypeError`. HTML is only parsed for `responseType = "document"`.
 
@@ -141,11 +156,11 @@ Node has no DOM, so `responseXML` and `"document"` responses are `null` without 
 Read this before passing URLs you don't control to this library.
 
 - **No SSRF protection.** Any `http:` or `https:` host is allowed, including `localhost`, private networks and cloud metadata addresses, and redirects can lead there. Validate URLs yourself. Use `followRedirects: "none"` to check each redirect target before following it.
-- **Resource limits.** Responses are unlimited by default. Set `maxResponseSize` and `timeout` for untrusted servers.
+- **Resource limits.** Responses are unlimited by default. Set `maxResponseSize` and `timeout` for untrusted servers: a response that fills Node's heap ends the process, which no error handling can prevent.
 - **Local files.** `file:` URLs are off by default. `allowFileSystemResources: true` lets any `file:` URL read any regular file the process can read; only enable it for trusted URLs.
 - **TLS.** Certificates are verified by default. `rejectUnauthorized: false` disables verification and exposes requests to interception.
-- **Headers.** `disableHeaderCheck: true` lets callers set headers that browsers forbid, such as `Host`, `Cookie` or `Content-Length`. CR, LF and NUL are always rejected, so header injection is not possible either way.
-- **Credentials.** Credentials and client certificates are dropped on cross-origin redirects. A custom HTTPS `agent` with a client certificate refuses cross-origin redirects, because Node would send the certificate to the new origin. HTTPS to HTTP redirects are followed by default, like Node's other HTTP clients; use `followRedirects: "no-downgrade"` to refuse them.
+- **Headers.** `disableHeaderCheck: true` lets callers set headers that browsers forbid, such as `Host` and `Cookie`. `Content-Length` and `Transfer-Encoding` are always ignored, because a wrong value would corrupt other requests on the same connection. CR, LF and NUL are always rejected, so header injection is not possible either way.
+- **Credentials.** Credentials and client certificates are dropped on cross-origin redirects. An HTTPS agent, custom or global, with a client certificate or a `secureContext` refuses cross-origin redirects, because Node would send the certificate to the new origin. Certificates that an agent adds in its own code can't be detected. HTTPS to HTTP redirects are followed by default, like Node's other HTTP clients; use `followRedirects: "no-downgrade"` to refuse them.
 
 Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
@@ -158,9 +173,7 @@ Deviations from the XMLHttpRequest Standard:
 - `data:` and `file:` requests with a body fire no upload events, like Chromium. The standard fires `upload.loadstart` only.
 - Progress for a compressed response reports `total` 0 and `lengthComputable` false, like Chromium. The standard reports the compressed `Content-Length`, which the decoded `loaded` can exceed.
 - Header values with control characters other than tab throw a `SyntaxError`, because Node's HTTP client rejects them. The standard only forbids NUL, CR and LF.
-- Responses with `\v` or `\f` in a header value, or with duplicate `Content-Length` headers, are network errors, because Node's HTTP parser rejects them.
-- Object event handlers (`xhr.onload = { handleEvent }`) are stored but not called, like Node's own `EventTarget`.
-- Request header names are sent lowercased, because Node's HTTP client stores them that way. Browsers send them with the case first passed to `setRequestHeader()`. HTTP header names are case-insensitive.
+- Responses with a control character other than tab in a header value, or with duplicate `Content-Length` headers, are network errors, because Node's HTTP parser rejects them.
 
 Node-specific behavior:
 
