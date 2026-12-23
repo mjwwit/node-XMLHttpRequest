@@ -97,7 +97,8 @@ it.each([
 	['refuses', 'another origin', () => crossOriginTLSPath(), 0],
 	['follows', 'the same origin', () => '/redirect', 200],
 ])('%s redirects to %s with a client certificate agent', async (_, __, path, expectedStatus) => {
-	const agent = new HttpsAgent({ ...clientCertificateOptions(), rejectUnauthorized: false })
+	const certificate = clientCertificateOptions()
+	const agent = new HttpsAgent({ ...certificate, ca: certificate.cert })
 	const xhr = new XMLHttpRequest({ agent })
 	xhr.open('GET', tlsURL + path())
 
