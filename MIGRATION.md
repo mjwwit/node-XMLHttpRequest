@@ -19,6 +19,8 @@ Version 5 is a TypeScript rewrite. Where version 4 had its own behavior, version
 
 - **`file:` URLs are off.** `allowFileSystemResources` now defaults to `false` (was `true`). Set it to `true` to read local files; only GET requests and regular files are allowed.
 - **Responses are decompressed.** Requests send `Accept-Encoding`, and gzip, deflate, Brotli and Zstandard responses are decoded, like `fetch`. To get the raw bytes, set `disableHeaderCheck: true` and an `Accept-Encoding: identity` request header.
+- **Connections are reused.** Requests without an `agent` option use Node's global HTTP(S) agent, which keeps connections alive. Version 4 used `agent: false`, a new connection per request. Pass `agent: false` to keep that behavior.
+- **`maxRedirects` must be a non-negative integer.** Other values, such as `Infinity` or negative numbers, fall back to the default of 20. Version 4 accepted `Infinity` and turned negative numbers into 0.
 - **Synchronous warning.** With `syncPolicy: "warn"`, the warning is a `DeprecationWarning` with code `XHR_SYNC`, emitted through `process.emitWarning` once per process, instead of a message on every synchronous `open()`.
 
 ## Errors
@@ -42,7 +44,7 @@ Version 5 is a TypeScript rewrite. Where version 4 had its own behavior, version
 
 - `setRequestHeader()` silently ignores forbidden headers and returns `undefined`. Version 4 logged a warning and returned `false`.
 - Header names and values are validated. CR, LF and NUL always throw a `SyntaxError`, even with `disableHeaderCheck`.
-- Cross-origin redirects drop `Authorization`, `Proxy-Authorization`, `Cookie`, URL credentials and client certificates.
+- Cross-origin redirects drop `Authorization`, `Proxy-Authorization`, `Cookie`, URL credentials and client certificates. With a custom HTTPS `agent` that carries a client certificate, they fail instead.
 - A custom `agent` instance with a synchronous request throws instead of being silently ignored.
 
 ## Responses
@@ -51,7 +53,7 @@ Version 5 is a TypeScript rewrite. Where version 4 had its own behavior, version
 - Setting an unsupported `responseType` is ignored, as in browsers. Version 4 stored any value.
 - `open()` keeps `responseType`. Reset it yourself when reusing an instance.
 - `getAllResponseHeaders()` returns lowercase names, sorted, with each line ending in CRLF. `Set-Cookie` headers are hidden.
-- Unknown or invalid charsets decode as UTF-8. `data:` URLs follow the standard parser, so `;base64` must be the last parameter.
+- Without a known charset, XML decodes with the encoding it declares, and HTML `"document"` responses with the one in their `<meta>` tag. Everything else decodes as UTF-8. `data:` URLs follow the standard parser, so `;base64` must be the last parameter.
 - `responseXML` throws `InvalidStateError` unless `responseType` is `""` or `"document"`. With `""`, only XML MIME types are parsed; HTML is only parsed for `"document"`.
 - Hooks (`xmlParser`, `textDecoder`) receive a copy of the options as `this`, not the object you passed. Use closures instead of `this`.
 
