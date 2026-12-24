@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [5.0.1] - 2026-12-24
+
 ### Changed
 
 - Node.js 24.22.3 or later is required on Node.js 24, and 26.13.1 or later otherwise.
