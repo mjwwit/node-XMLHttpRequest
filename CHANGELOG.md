@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - Node.js 24.22.3 or later is required on Node.js 24, and 26.13.1 or later otherwise.
+- The documented TypeScript configuration uses the `ES2024` library instead of `ES2023`, and the bundled types are checked against that only.
 
 ### Removed
 

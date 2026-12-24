@@ -62,7 +62,7 @@ Types are included. They are built on TypeScript's DOM declarations, so the inst
 ```json
 {
 	"compilerOptions": {
-		"lib": ["ES2023", "DOM", "DOM.Iterable"],
+		"lib": ["ES2024", "DOM", "DOM.Iterable"],
 		"types": ["node"]
 	}
 }
